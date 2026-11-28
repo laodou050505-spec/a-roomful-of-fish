@@ -46,6 +46,8 @@ namespace AbyssAngler
         public float size;
         public float speed;
         public float slow;
+        public bool legend;   // 传说（离玩家更远）
+        public Vector3 stuckFrom; public float stuckT;   // 卡住检测（11-28：鱼卡在屋台立柱和暖帘之间过不去）
         public float grow;
     }
 
@@ -250,7 +252,7 @@ namespace AbyssAngler
             if (rod.showUid.HasValue)
             {
                 var fi = fishes[rod.showUid.Value];
-                if (FISH_BY_ID[fi.id].legend) return L.legendShow;
+                if (FISH_BY_ID[fi.id].legend) return LegendShowAt(fi.id);
             }
             return L.show;
         }
@@ -907,7 +909,7 @@ namespace AbyssAngler
             var s = new SwimState
             {
                 pos = pos, vel = new Vector3(rng.Range(-0.1f, 0.1f), 0f, rng.Range(-0.1f, 0.1f)),
-                target = null, retarget = 0f, size = size,
+                target = null, retarget = 0f, size = size, legend = f.legend,
                 speed = f.legend ? 0.22f : 0.16f + 0.12f * rng.Next(),
                 slow = 0f, grow = f.legend ? 0f : 1f
             };
@@ -924,17 +926,49 @@ namespace AbyssAngler
                 Mathf.Clamp(p.z, S.minZ + m, S.maxZ - m));
         }
 
-        public float HeadClear(SwimState s) => TUNING.headClear + s.size * 0.5f;
+        /// <summary>11-28 用户：大鱼、传说别都贴在脸前 —— 身长超过 0.6 m 的，每多 1 m 再离头远 0.6 m（月鲸约 2 m、雷鳗约 1.8 m）</summary>
+        public float HeadClear(SwimState s)
+        {
+            float want = TUNING.headClear + s.size * 0.5f + Mathf.Max(0f, s.size - 0.6f) * 0.35f + (s.legend ? 0.45f : 0f);   // 传说再远 45 cm（11-28：灯笼巨鮟停在面前 1 m 处）
+            // 不超过这条鱼的中心实际能到的范围：ClampSwim 按身长往里收之后，最远那个角离头的 75%（不然大鱼被“离头远点”和“别出房间”两头顶住，
+            //   卡着不动 —— 11-28 自查：月鲸中心最远只能到 1.69 m，要求 1.74 m 就一个目标都选不出来）；但不低于原来的基础距离
+            var S = L.swim; float m = s.size * 0.5f, far = 0;
+            foreach (var x in new[] { S.minX + m, S.maxX - m }) foreach (var y in new[] { S.minY + m * 0.4f, S.maxY - m * 0.4f }) foreach (var z in new[] { S.minZ + m, S.maxZ - m }) far = Mathf.Max(far, Vector3.Distance(new Vector3(x, y, z), head));
+            return Mathf.Min(want, Mathf.Max(TUNING.headClear + s.size * 0.5f, far * 0.75f));
+        }
+        /// <summary>点 p 到线段 ab 的距离</summary>
+        static float SegDist(Vector3 a, Vector3 b, Vector3 p) { var ab = b - a; float t = ab.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector3.Dot(p - a, ab) / ab.sqrMagnitude) : 0f; return Vector3.Distance(a + ab * t, p); }
+        /// <summary>传说的展示位：按体型往外放（月鲸 3 m 长，原来摆在 1.6 m 外就是糊在脸上）</summary>
+        public Vector3 LegendShowAt(string id)
+        {
+            var d = L.legendShow - head; d.y = 0; d = d.sqrMagnitude > 1e-4f ? d.normalized : Vector3.forward;
+            float back = id == "moonwhale" ? 0.9f : id == "thundereel" ? 0.5f : 0.3f;
+            return L.legendShow + d * back + Vector3.up * (id == "moonwhale" ? 0.25f : 0f);
+        }
 
         Vector3 PickSwimTarget(SwimState s)
         {
-            var S = L.swim;
-            for (int k = 0; k < 20; k++)
+            var S = L.swim; float need = HeadClear(s); bool big = s.size > 0.9f;
+            Vector3 best = default; float bestScore = float.MinValue; bool any = false;
+            for (int k = 0; k < 24; k++)
             {
-                var p = new Vector3(rng.Range(S.minX, S.maxX), rng.Range(S.minY + 0.3f, S.maxY), rng.Range(S.minZ, S.maxZ));
-                if (Vector3.Distance(p, head) < HeadClear(s) + 0.3f) continue;
-                if (L.InsideObstacle(p, s.size * 0.5f + 0.1f, out _)) continue;
-                return ClampSwim(p, s.size);
+                float yLo = big ? Mathf.Max(S.minY + 0.3f, S.maxY - 0.5f) : S.minY + 0.3f;   // 大鱼往高处游（从头顶上方过，不在眼睛高度横穿）
+                var p = new Vector3(rng.Range(S.minX, S.maxX), rng.Range(yLo, S.maxY), rng.Range(S.minZ, S.maxZ));
+                var c = ClampSwim(p, s.size);
+                if (Vector3.Distance(c, head) < need + (big ? 0.15f : 0.3f)) continue;   // 按收进房间之后的位置算（原来先判断后收，收完可能又贴回脸前）
+                if (L.InsideObstacle(c, s.size * 0.5f + 0.1f, out _)) continue;
+                { var dd = c - s.pos; if (Mathf.Abs(dd.y) > 0.6f * new Vector2(dd.x, dd.z).magnitude + 0.1f) continue; }   // 11-28：目标不能在正上 / 正下方（游动坡度限 25°，正上方的目标永远游不到，鱼就原地卡住）
+                if (big && SegDist(s.pos, c, head) < need) continue;   // 11-28：大鱼的路线不从玩家面前穿过
+                if (!big) return c;
+                float score = Vector3.Distance(c, head) + rng.Range(0f, 0.8f);   // 大鱼偏爱离玩家远的地方（带点随机，不总去同一个角）
+                if (score > bestScore) { bestScore = score; best = c; any = true; }
+            }
+            if (any) return best;
+            if (big)
+            {
+                // 找不到：沿着离头的那一圈往旁边绕 50°（绕着玩家游，不穿过面前）
+                var d = s.pos - head; d.y = 0; float r = Mathf.Max(d.magnitude, need + 0.2f); float ang = Mathf.Atan2(d.z, d.x) + (rng.Next() < 0.5f ? 0.9f : -0.9f);
+                return ClampSwim(new Vector3(head.x + Mathf.Cos(ang) * r, Mathf.Clamp(s.pos.y, S.minY + 0.3f, S.maxY), head.z + Mathf.Sin(ang) * r), s.size);
             }
             return ClampSwim(new Vector3(0f, S.maxY - 0.2f, S.minZ + 0.5f), s.size);
         }
@@ -950,7 +984,7 @@ namespace AbyssAngler
             if (!rod.showUid.HasValue || !fishes.TryGetValue(rod.showUid.Value, out var fi)) return null;
             if (!FISH_BY_ID[fi.id].legend) return null;
             float half = ShowSize(FISH_BY_ID[fi.id], fi.len) * 0.5f;
-            return (L.legendShow, half * 0.8f, half * 0.3f);
+            return (LegendShowAt(fi.id), half * 0.8f, half * 0.3f);
         }
 
         public void TickRoom(float dt, List<(bool present, Vector3 pos)> hands = null)
@@ -962,6 +996,21 @@ namespace AbyssAngler
                 var s = fi.swim;
                 s.grow = Mathf.Min(1f, s.grow + dt / 1.6f);
                 s.retarget -= dt;
+                // 卡住检测：1.5 秒里离目标没近 10 cm（被道具、别的鱼挡住）就换一个目标
+                s.stuckT += dt;
+                if (s.stuckT > 1.5f)
+                {
+                    bool noProgress = s.target.HasValue && Vector3.Distance(s.pos, s.target.Value) > Vector3.Distance(s.stuckFrom, s.target.Value) - 0.1f;
+                    if (noProgress) s.retarget = 0f;
+                    if (Vector3.Distance(s.pos, s.stuckFrom) < 0.08f)
+                    {
+                        // 几乎没动（被墙角 / 别的鱼 / 离头距离顶住）：往房间中间、绕开玩家的方向轻推一下，保证一定游得起来
+                        var S1 = L.swim; var c1 = new Vector3((S1.minX + S1.maxX) * 0.5f, (S1.minY + S1.maxY) * 0.5f, (S1.minZ + S1.maxZ) * 0.5f) - s.pos;
+                        var aw = s.pos - head; aw.y = 0; var tan = Vector3.Cross(Vector3.up, VNorm(aw)); if (Vector3.Dot(tan, c1) < 0) tan = -tan;
+                        s.vel = VNorm(VNorm(c1) * 0.5f + tan) * Mathf.Max(0.12f, s.speed * 0.6f);
+                    }
+                    s.stuckT = 0f; s.stuckFrom = s.pos;
+                }
                 if (s.target == null || s.retarget <= 0f || Vector3.Distance(s.pos, s.target.Value) < 0.25f)
                 {
                     s.target = PickSwimTarget(s);
@@ -1014,14 +1063,22 @@ namespace AbyssAngler
                 Vector3 nv = s.vel + steer * Mathf.Min(1f, dt * 1.6f);
                 // 11-27 用户：空中的鱼转弯别僵 → 鱼不会横着滑、不会原地掉头：速度方向每秒最多转 60°，上下最多抬 / 低 25°（真鱼是顺着身子划弧线转弯）
                 float nsp = nv.magnitude, osp = s.vel.magnitude;
-                if (osp > 1e-4f && nsp > 1e-5f) nv = Vector3.RotateTowards(s.vel / osp, nv / nsp, Mathf.Lerp(150f, 60f, osp / 0.15f) * Mathf.Deg2Rad * dt, 0f) * nsp;   // 游得慢时能拧得快一点（真鱼慢下来能原地拧身），游得快时每秒最多 60°   // 11-28 用户：鱼转身不能一下子掉头 → 慢下来时也照样限速转（原来速度 < 3 cm/s 就不限，手伸近鱼减速时会一下子翻过去）
+                if (osp > 1e-4f && nsp > 1e-5f)
+                {
+                    var want2 = nv / nsp;
+                    // 要掉头（夹角 > 120°）时往远离玩家的一侧拐（绕着玩家外圈掉头）：不然转弯路线经过“朝墙 / 朝玩家”的方向，那份速度被约束吃掉，弯永远转不完（11-28 月鲸贴墙爬）
+                    if (Vector3.Dot(s.vel / osp, want2) < -0.5f) { var sideD = Vector3.Cross(Vector3.up, s.vel / osp); var away = s.pos - head; away.y = 0; if (Vector3.Dot(sideD, away) < 0) sideD = -sideD; want2 = VNorm(want2 + VNorm(sideD) * 1.2f); if (want2 == Vector3.zero) want2 = VNorm(sideD); }
+                    nv = Vector3.RotateTowards(s.vel / osp, want2, Mathf.Lerp(150f, 60f, osp / 0.15f) * Mathf.Deg2Rad * dt, 0f) * nsp;
+                }   // 游得慢时能拧得快一点（真鱼慢下来能原地拧身），游得快时每秒最多 60°   // 11-28 用户：鱼转身不能一下子掉头 → 慢下来时也照样限速转（原来速度 < 3 cm/s 就不限，手伸近鱼减速时会一下子翻过去）
                 if (osp > 1e-4f && nv.magnitude < 0.04f) nv = (nv.sqrMagnitude > 1e-8f ? nv.normalized : s.vel / osp) * 0.04f;   // 留一点往前游的速度：方向一直有，不会原地打转
                 float hz = new Vector2(nv.x, nv.z).magnitude; nv.y = Mathf.Clamp(nv.y, -hz * 0.47f, hz * 0.47f);
                 s.vel = nv;
                 float sp = s.vel.magnitude;
                 float maxSp = s.speed * 1.4f * (1f - 0.8f * s.slow) + 0.02f;
                 if (sp > maxSp) s.vel = s.vel * (maxSp / sp);
-                s.pos = ClampSwim(s.pos + s.vel * dt, s.size);
+                var free = s.pos + s.vel * dt; s.pos = ClampSwim(free, s.size);
+                // 11-28 自查：碰到房间边界时，速度里朝墙的那一份去掉、大小不变（顺着墙滑）—— 不然“离头远点”的推力正好朝墙，鱼一直往墙里顶、原地不动
+                float sp0 = s.vel.magnitude; if (Mathf.Abs(free.x - s.pos.x) > 1e-5f) s.vel.x = 0f; if (Mathf.Abs(free.y - s.pos.y) > 1e-5f) s.vel.y = 0f; if (Mathf.Abs(free.z - s.pos.z) > 1e-5f) s.vel.z = 0f; if (s.vel.sqrMagnitude > 1e-8f) s.vel = s.vel.normalized * sp0;   // 去掉朝墙的那份、速度大小不变（顺着墙滑）
 
                 // 硬约束：不重叠
                 foreach (var o in list)
@@ -1029,7 +1086,7 @@ namespace AbyssAngler
                     if (o == fi) continue;
                     Vector3 dv = s.pos - o.swim.pos; float lv = dv.magnitude;
                     float minD = (s.size + o.swim.size) * 0.3f + 0.08f;
-                    if (lv < minD && lv > 1e-4f) s.pos += dv * ((minD - lv) / lv * 0.5f);
+                    if (lv < minD && lv > 1e-4f) { s.pos += dv * ((minD - lv) / lv * 0.5f); var nf = dv / lv; float vin3 = Vector3.Dot(s.vel, nf); if (vin3 < 0f) { float sp3 = s.vel.magnitude; s.vel -= nf * vin3; if (s.vel.sqrMagnitude > 1e-8f) s.vel = s.vel.normalized * sp3; } }   // 顶着别的鱼时顺着它滑开
                 }
                 s.pos = ClampSwim(s.pos, s.size);
 
@@ -1039,13 +1096,15 @@ namespace AbyssAngler
                     float pad = s.size * 0.3f + 0.01f;
                     float up = hob.maxY + pad - s.pos.y, xn = s.pos.x - (hob.minX - pad), xp = hob.maxX + pad - s.pos.x, zn = s.pos.z - (hob.minZ - pad), zp = hob.maxZ + pad - s.pos.z;
                     float m = Mathf.Min(up, Mathf.Min(Mathf.Min(xn, xp), Mathf.Min(zn, zp)));
+                    Vector3 on = m == up ? Vector3.up : m == xn ? Vector3.left : m == xp ? Vector3.right : m == zn ? Vector3.back : Vector3.forward;
                     if (m == up) s.pos.y += up; else if (m == xn) s.pos.x -= xn; else if (m == xp) s.pos.x += xp; else if (m == zn) s.pos.z -= zn; else s.pos.z += zp;
+                    float vin2 = Vector3.Dot(s.vel, on); if (vin2 < 0f) { float sp2 = s.vel.magnitude; s.vel -= on * vin2; if (s.vel.sqrMagnitude > 1e-8f) s.vel = s.vel.normalized * sp2; }   // 朝道具里的那份速度去掉、大小不变（顺着表面滑开，不会顶着不动）
                     s.pos = ClampSwim(s.pos, s.size);
                 }
 
                 // 头安全距离
                 Vector3 dh2 = s.pos - head; float lh2 = dh2.magnitude;
-                if (lh2 < needH) s.pos = head + VNorm(dh2) * needH;
+                if (lh2 < needH) { s.pos = head + VNorm(dh2) * needH; var nh = VNorm(dh2); float vin = Vector3.Dot(s.vel, nh); if (vin < 0f) { float sp1 = s.vel.magnitude; s.vel -= nh * vin; if (s.vel.sqrMagnitude > 1e-8f) s.vel = s.vel.normalized * sp1; } }   // 顶在“离头距离”球面上：同样顺着球面滑
             }
         }
 

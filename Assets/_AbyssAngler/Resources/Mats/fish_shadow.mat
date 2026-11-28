@@ -44,6 +44,7 @@ Material:
     - _SwimPhase: 0
     - _SwimSpan: 1
     m_Colors:
+    - _FinHinge: {r: 0, g: 0, b: 0, a: 0}
     - _Glow: {r: 0, g: 0, b: 0, a: 0}
     - _Shadow: {r: 0.07999996, g: 0.21999997, b: 0.32999998, a: 1}
   m_BuildTextureStacks: []

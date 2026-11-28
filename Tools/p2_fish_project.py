@@ -12,6 +12,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 argv = sys.argv[sys.argv.index('--') + 1:]
 src, ref, dst, alb = argv[:4]
+BELLY = next((x.split('=', 1)[1] for x in argv[4:] if x.startswith('belly=')), None)   # 11-28 鳐：参考图是俯视图，左右两面投的是同一张 → 肚皮那面（x<0）也画了眼睛（用户：怎么四只眼）。给了肚皮图就让 x<0 的面全用它
 bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.import_scene.gltf(filepath=src)
 o = [x for x in bpy.context.scene.objects if x.type == 'MESH'][0]; bpy.context.view_layer.objects.active = o; o.select_set(True)
 bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
@@ -130,6 +131,7 @@ if os.path.exists(_ej):
     _e = json.load(open(_ej)); _r = min(_e['r'] / k0, 0.035 * (x1 - x0)) * 0.45   # 眼眶半径 → 瞳孔半径
     best = (999, _e['x'] / k0, (img.size[1] - 1 - _e['y']) / k0, _r)            # json 的 y 从上往下，这里行 0 = 图的下边
     EYE_RING = min(_e['r'] / k0, 0.04 * (x1 - x0))   # 霍夫圆的半径（有时只圈到瞳孔 + 内圈）
+if BELLY: best = None   # 鳐（俯视参考图）：眼睛就在投影位置上，不做侧视鱼那套“挪眼睛到眼窝”
 if best and best[0] > 30:
     EYE = (best[1], best[2], best[3]); bmE = bmesh.new(); bmE.from_mesh(me); bmE.verts.ensure_lookup_table(); bmE.verts.index_update()
     Rp = EYE[2] * 3.2; dist2 = np.hypot(px_all[:, 0] - EYE[0], px_all[:, 1] - EYE[1]); zone = [v for v in bmE.verts if dist2[v.index] < Rp and abs(v.co.x) > 0.004 * (ymax - ymin)]
@@ -170,6 +172,7 @@ def grow_filter(flags, minsize):
             for g in grp: flags[g.index] = False
     return flags
 occl = grow_filter(occl, 25)
+if BELLY: occl = [f.calc_center_median().x < 0 for f in bm.faces]   # 鳐：朝下那一面全部取图集下半（换成肚皮图）
 # 被挡区域在图上的位置 = 鳍的像素 → 补全图
 Mf = np.zeros((H, W), bool)
 for f, oc in zip(bm.faces, occl):
@@ -180,6 +183,10 @@ Mf = dil(Mf, 6)
 full = fill_out(I, INNER, 0)           # 鱼身之外全部按边缘色向外延伸：鳍比画宽、对称后外扩的地方不会露出纸白
 keep = INNER & ~Mf
 noFin = fill_out(I, keep, 400) if Mf.any() else full
+if BELLY:
+    bimg = bpy.data.images.load(os.path.abspath(BELLY)); bI = np.array(bimg.pixels[:], dtype=np.float32).reshape(bimg.size[1], bimg.size[0], bimg.channels)[..., :3]
+    assert bI.shape[:2] == I.shape[:2], '肚皮图要和参考图一样大'
+    noFin = fill_out(bI, INNER, 0)
 
 # ── 图集：上半 = 参考图，下半 = 去鳍补全图；裁到鱼的范围（留 5%）──
 pad = int(0.05 * (x1 - x0)); cx0, cx1, cy0, cy1 = max(0, x0 - pad), min(W, x1 + pad), max(0, y0 - pad), min(H, y1 + pad); cw, ch = cx1 - cx0, cy1 - cy0

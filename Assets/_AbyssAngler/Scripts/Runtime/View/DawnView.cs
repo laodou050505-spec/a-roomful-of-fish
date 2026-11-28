@@ -14,10 +14,10 @@ namespace AbyssAngler
     public class DawnView : MonoBehaviour
     {
         AAApp app; Game G => app.game; Layout L => app.game.L;
-        Transform root, clock, hand, scroll, paper, rodBottom, content, waitTag; TextMeshPro head, waitText; readonly TextMeshPro[] lines = new TextMeshPro[6];
+        Transform root, clock, hand, scroll, paper, rodBottom, content, waitTag; TextMeshPro head, waitText; readonly TextMeshPro[] lines = new TextMeshPro[6]; TextMeshPro titleText;
         float clockK, unroll, handA = 270, handV, sway, swayV, lastTickA; bool wasEnd; readonly TextMeshPro[] marks = new TextMeshPro[4]; int markLang = -1;
         static readonly Color Ink = new(0.13f, 0.06f, 0.03f), Soft = new(0.32f, 0.2f, 0.12f), Shu = new(0.78f, 0.17f, 0.1f);
-        const float PW = 0.34f, PH = 0.42f, RodW = 0.4f;   // 挂轴纸宽 / 纸高 / 木轴长
+        const float PW = 0.34f, PH = 0.48f, RodW = 0.4f;   // 挂轴纸宽 / 纸高 / 木轴长
 
         static GameObject Mesh(Transform p, string n, Mesh m, Material mat, Vector3 pos)
         {
@@ -52,21 +52,30 @@ namespace AbyssAngler
             rodBottom = AA.Node(scroll, "RodBottom"); Mesh(rodBottom, "Rod", PaperKit.Plank(RodW * 0.94f, 0.02f, 0.02f, 0.01f, 0.003f), dark, Vector3.zero);
             content = AA.Node(scroll, "Content", new Vector3(0, 0, 0.0005f));
             head = TextKit.Text(content, "", 0.05f, Ink, new Vector3(0, -0.07f, 0), PW * 0.8f, 0.07f, true);
-            for (int i = 0; i < lines.Length; i++) lines[i] = TextKit.Text(content, "", i == lines.Length - 1 ? 0.016f : 0.02f, i == lines.Length - 1 ? Soft : Ink, new Vector3(0, -0.14f - i * 0.042f, 0), PW * 0.82f, 0.034f);
+            for (int i = 0; i < lines.Length; i++) lines[i] = TextKit.Text(content, "", i == lines.Length - 1 ? 0.016f : 0.02f, i == lines.Length - 1 ? Soft : Ink, new Vector3(0, -0.19f - i * 0.042f, 0), PW * 0.82f, 0.034f);
+            // 11-28 用户：称号的字要粗一点，不然容易看漏 → 单独一行：毛笔字、加粗、朱红，前面一个小字“称号”
+            titleText = TextKit.Text(content, "", 0.034f, Vermilion, new Vector3(0, -0.132f, 0), PW * 0.86f, 0.05f, true); titleText.fontStyle = FontStyles.Bold; titleText.richText = true;
             PaperKit.Seal(content, "square1", 0.034f, new Vector3(PW * 0.33f, -PH + 0.05f, -0.0003f), -8);
             root.gameObject.SetActive(false);
         }
 
+        static readonly Color Vermilion = new(0.66f, 0.17f, 0.11f);
+        /// <summary>称号行：“称号”小字墨色 + 称号大字朱红加粗；升级那天后面跟一个小字“升级了！”</summary>
+        public static string TitleLine(string title, bool up) =>
+            $"<size=55%><color=#2b1d15>{Loc.T("称号")}</color></size>  {Loc.T(title)}" + (up ? $"  <size=50%>{Loc.T("称号升级了！")}</size>" : "");
+
         public void Draw(GameEvent e)
         {
-            foreach (var l in lines) l.text = ""; bool final = e.data.TryGetValue("final", out var fv) && fv is true;
+            foreach (var l in lines) l.text = ""; titleText.text = ""; bool final = e.data.TryGetValue("final", out var fv) && fv is true;
             if (final && e.data["rating"] is System.Collections.Generic.Dictionary<string, object> r)
             {
-                head.text = Loc.T("三条传说都钓到了！"); lines[0].text = Loc.T(r["title"].ToString()); lines[1].text = $"{Loc.T("收集")} {r["species"]} / 23"; lines[2].text = $"{Loc.T("传说巨兽")} {r["legends"]} / 3";
+                head.text = Loc.T("三条传说都钓到了！"); titleText.text = TitleLine(r["title"].ToString(), false); lines[1].text = $"{Loc.T("收集")} {r["species"]} / 23"; lines[2].text = $"{Loc.T("传说巨兽")} {r["legends"]} / 3";
                 lines[3].text = $"{Loc.T("总收入")} {Loc.T("{0} 文", r["coins"])}"; lines[4].text = Loc.T("用了 {0} 天", e.data["day"]); lines[5].text = Loc.T("捏一下，下一天") + " · " + Loc.T("继续钓"); return;
             }
             var s = (DayStats)e.data["stats"]; head.text = Loc.T("天亮了");
-            lines[0].text = Loc.T("第 {0} 天", e.data["day"]) + (e.data.TryGetValue("title", out var tt) ? $" · {Loc.T("称号")} {Loc.T((string)tt)}" + (e.data.TryGetValue("titleUp", out var tu) && tu is true ? "  " + Loc.T("称号升级了！") : "") : "");   // 11-28：天亮挂轴写当前称号，升级那天提一句 lines[1].text = $"{Loc.T("今日收入")}  {Loc.T("{0} 文", Mathf.RoundToInt(s.income))}"; lines[2].text = $"{Loc.T("完成订单")}  {s.orders}";
+            lines[0].text = Loc.T("第 {0} 天", e.data["day"]);
+            titleText.text = e.data.TryGetValue("title", out var tt) ? TitleLine((string)tt, e.data.TryGetValue("titleUp", out var tu) && tu is true) : "";   // 11-28：天亮挂轴写当前称号，升级那天提一句
+            lines[1].text = $"{Loc.T("今日收入")}  {Loc.T("{0} 文", Mathf.RoundToInt(s.income))}"; lines[2].text = $"{Loc.T("完成订单")}  {s.orders}";
             var names = string.Join(Loc.IsEn ? ", " : "、", s.newSpecies.Select(id => Loc.T(Defs.FISH_BY_ID[id].zh))); lines[3].text = $"{Loc.T("新收录")}  {(names.Length > 0 ? names : "—")}";
             lines[4].text = $"{Loc.T("明日天气")}  {Loc.T(G.nextWeather switch { "rain" => "雨", "thunder" => "雷雨", "fog" => "雾", _ => "晴" })}";
             lines[5].text = Loc.T("捏一下，下一天");

@@ -117,7 +117,7 @@ namespace AbyssAngler.EditorTools
             {
                 var s = File.ReadAllText(f);
                 foreach (Match m in Regex.Matches(s, @"Blend\s+(\w+)\s+(\w+)(\s*,\s*(\w+)\s+(\w+))?"))
-                    if (!m.Groups[3].Success && m.Groups[1].Value == "SrcAlpha")   // 预乘（One OneMinusSrcAlpha）和叠加（One One）透明度只增不减，没问题；SrcAlpha 开头的会把透明度算成 a²、把后面的实物擦透 r.Add("✗ " + Path.GetFileName(f) + "：" + m.Value + " 没单独写透明度混合");
+                    if (!m.Groups[3].Success && m.Groups[1].Value == "SrcAlpha") r.Add("✗ " + Path.GetFileName(f) + "：" + m.Value + " 没单独写透明度混合");   // 预乘（One OneMinusSrcAlpha）和叠加（One One）透明度只增不减，没问题；SrcAlpha 开头的会把透明度算成 a²、把后面的实物擦透
                 if (!s.Contains("UNITY_VERTEX_OUTPUT_STEREO") && !s.Contains("ColorMask 0") && !s.Contains("非相机渲染")) r.Add("✗ " + Path.GetFileName(f) + " 没做双目单通道（头显里只有一只眼看得到）");
             }
             // 代码：Shader.Find 会被打包剔除；运行时 EnableKeyword 用 shader_feature 变体会被剔除

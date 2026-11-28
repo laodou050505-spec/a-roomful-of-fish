@@ -270,9 +270,9 @@ namespace AbyssAngler
             if (!fish.legend) return lenCm / 100f;
             switch (fish.id)
             {
-                case "thundereel": return 1.5f;
-                case "moonwhale":  return 1.7f;
-                case "lantern":    return 1.0f;
+                case "thundereel": return 1.25f;   // 11-28 用户：大鱼别贴在脸前 → 养在屋里时小一号（出场展示仍是大的）
+                case "moonwhale":  return 1.35f;
+                case "lantern":    return 0.9f;
                 default:           return lenCm / 100f;
             }
         }

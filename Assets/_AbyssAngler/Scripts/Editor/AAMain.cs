@@ -57,8 +57,9 @@ namespace AbyssAngler.EditorTools
             Toon("toon_cork", C(0xc89a68)); Toon("toon_brass", C(0xd8a850), m => m.SetColor("_ShadowTint", new Color(0.62f, 0.48f, 0.4f))); Toon("toon_red", C(0xb83a28)); Toon("toon_dark", C(0x2a1a12)); Toon("toon_leather", C(0x7a3a26)); Toon("toon_globe", C(0x5aa0a0)); Toon("coin", C(0xd89a40)); Toon("rope", C(0xb89a6a)); Toon("string", new Color(0.66f, 0.55f, 0.4f), m => m.SetFloat("_Rim", 0.05f)); Toon("bamboo_m", new Color(0.78f, 0.68f, 0.4f)); Toon("bamboo_dark_m", new Color(0.55f, 0.45f, 0.25f));
             Unlit("line_air", C(0xf2ede2), false); Unlit("line_under", new Color(0.85f, 0.95f, 1f, 0.5f), true, m => m.renderQueue = 2970); Unlit("line_water", new Color(0.8f, 0.93f, 0.97f, 0.6f), true); Unlit("glass", new Color(0.82f, 0.93f, 0.93f, 0.22f), true); Unlit("hand_ghost", new Color(0.91f, 0.77f, 0.66f, 0.42f), true);
             M("fish_shadow", "AA/FishShadow", m => { });
-            M("fx_spark", "AA/Spark", m => { });
-            M("fx_arc", "AA/Arc", m => { });   // 11-28：雷鳗身边的电弧（LegendView）   // 11-28：交互提示的小星星（GazeCueView）
+            M("fx_spark", "AA/Spark", m => { });   // 11-28：空捏时指尖的一圈小涟漪（GazeCueView）
+            M("fx_arc", "AA/Arc", m => { });   // 11-28：雷鳗身边的电弧（LegendView）
+            M("fx_outline", "AA/Outline", m => { });   // 11-28：交互描边的外壳（GazeCueView 复制它；放在 Resources 里保证着色器打进包）
             M("fx_drop", "Universal Render Pipeline/Particles/Unlit", m => { m.SetTexture("_BaseMap", dot); m.SetFloat("_Surface", 1); m.SetOverrideTag("RenderType", "Transparent"); m.renderQueue = 3010; m.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha); m.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha); m.SetInt("_SrcBlendAlpha", (int)BlendMode.One); m.SetInt("_DstBlendAlpha", (int)BlendMode.OneMinusSrcAlpha); m.SetInt("_ZWrite", 0); m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); });
             M("fx_paper", "Universal Render Pipeline/Particles/Unlit", m => { m.SetColor("_BaseColor", Color.white); m.SetFloat("_Cull", 0); });
             var tp = $"{Root}/Resources/InputTuning.asset"; if (!AssetDatabase.LoadAssetAtPath<AbyssAngler.InputTuning>(tp)) AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<AbyssAngler.InputTuning>(), tp);

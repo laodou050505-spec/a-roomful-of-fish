@@ -174,6 +174,8 @@ namespace AbyssAngler.EditorTools
                 ("教学交差：委托的鱼放进了鱼篓 → 留在交差这一步提示拿出来，不重钓；卖掉了才重钓", Test32_TutDeliverBasket),
                 ("订单箱判定够大：箱口上方 30 cm、偏 15 cm 松手也进箱；看着箱子、手 35 cm 外松手也进；离远了不进", Test33_OrderBoxDrop),
                 ("翻译表没有重复键（重复会让整张表初始化失败、游戏起不来 —— 11-28 踩过）", Test35_LocKeys),
+                ("所有字两种字体都显示得出来（毛笔字体缺的字走霞鹜文楷补 —— 11-28 “灯笼巨□”）", Test36_Glyphs),
+                ("房间里三条传说 + 普通鱼游 3 分钟：谁都不会卡住不动（11-28 月鲸 / 雷鳗卡在墙角、卡在正上方的目标下）", Test37_NoStuck),
                 ("称号五档按收集种数；天亮挂轴写称号、升级那天标出来；23 种全齐 → 满堂祭（期间天不走、不能抛竿、天空全开），演完记进存档、之后照样能钓", Test34_TitleFestival),
             };
 
@@ -875,6 +877,53 @@ namespace AbyssAngler.EditorTools
             var dup = keys.GroupBy(k => k).Where(gp => gp.Count() > 1).Select(gp => gp.Key).ToList();
             Assert.Ok(dup.Count == 0, "翻译表重复键：" + string.Join("、", dup));
             Assert.Ok(Loc.T("鱼满堂") != null, "翻译表能初始化");
+        }
+
+        static void Test37_NoStuck()
+        {
+            foreach (int seed in new[] { 5, 11, 23 })
+            {
+                var g = new Game(seed); g.phase = "play";
+                foreach (var id in new[] { "moonwhale", "thundereel", "lantern", "bellcarp", "kiteray", "amber", "glasswing" })
+                {
+                    g.rod.visitor = new Visitor { fish = FISH_BY_ID[id], sizeK = 0.8f };
+                    g.rod.state = "fight"; g.rod.bait = "dough"; g.Land();
+                    int uid = g.rod.showUid.Value; g.GrabFish(uid);
+                    g.PutFish(uid, "room", new Vector3(0.6f, 1.7f, 1.0f));
+                }
+                var hist = g.room.ToDictionary(u => u, u => new List<Vector3>());
+                for (int i = 0; i < 180 * 60; i++)
+                {
+                    g.Tick(DT, null);
+                    if (i % 60 == 0) foreach (var u in g.room) hist[u].Add(g.fishes[u].swim.pos);
+                }
+                foreach (var kv in hist)
+                {
+                    var ps = kv.Value; int worst = 0, run = 0;
+                    for (int k = 1; k < ps.Count; k++) { if (Vector3.Distance(ps[k], ps[k - 1]) < 0.03f) run++; else run = 0; worst = Math.Max(worst, run); }
+                    Assert.Ok(worst < 5, $"seed {seed} {g.fishes[kv.Key].id} 连续 {worst} 秒几乎不动");
+                }
+            }
+        }
+
+        static void Test36_Glyphs()
+        {
+            // 源码里所有字符串常量（去掉注释）里出现的字 —— 翻译表、鱼名、提示、收尾卷……都在里面
+            var dir = System.IO.Path.GetDirectoryName("Assets/_AbyssAngler/Scripts/Runtime/Logic/Loc.cs");
+            dir = System.IO.Path.GetDirectoryName(dir);
+            var chars = new HashSet<char>();
+            foreach (var f in System.IO.Directory.GetFiles(dir, "*.cs", System.IO.SearchOption.AllDirectories))
+            {
+                var src = System.IO.File.ReadAllText(f);
+                src = System.Text.RegularExpressions.Regex.Replace(src, "//[^\n]*", ""); src = System.Text.RegularExpressions.Regex.Replace(src, "/\\*.*?\\*/", "", System.Text.RegularExpressions.RegexOptions.Singleline);
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(src, "\"((?:[^\"\\\\]|\\\\.)*)\"")) foreach (var ch in m.Groups[1].Value) if (ch >= 0x20) chars.Add(ch);
+            }
+            Assert.Ok(chars.Count > 300, "扫到的字太少：" + chars.Count);
+            foreach (var (name, fa) in new[] { ("霞鹜文楷", TextKit.Body), ("毛笔（含后备）", TextKit.Brush) })
+            {
+                var miss = chars.Where(ch => !fa.HasCharacter(ch, true, true)).ToList();
+                Assert.Ok(miss.Count == 0, name + " 缺字：" + new string(miss.Take(40).ToArray()));
+            }
         }
 
         // ══ 测试 18 ══

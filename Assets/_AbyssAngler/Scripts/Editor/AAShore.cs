@@ -328,7 +328,8 @@ namespace AbyssAngler.EditorTools
             {
                 float aa = Rand(0, Mathf.PI * 2); bool near = Mathf.Abs(Mathf.DeltaAngle(aa * Mathf.Rad2Deg, -90)) < 50; float rr = Edge(aa) + Rand(0.06f, 0.32f);   // 石缝里或石圈外
                 var root = At(aa, rr, 0.008f); float spread = 0.022f; if (!Free(root, spread + 0.012f, true)) continue;
-                float hmax0 = near ? Rand(0.06f, 0.09f) : Rand(0.09f, 0.16f), reach = spread + hmax0 * 0.55f;   // 小丛、多丛：一圈都有点绿意 if (!ClumpFree(root, reach)) continue;
+                float hmax0 = near ? Rand(0.06f, 0.09f) : Rand(0.09f, 0.16f), reach = spread + hmax0 * 0.55f;   // 小丛、多丛：一圈都有点绿意
+                if (!ClumpFree(root, reach)) continue;
                 int nb = rng.Next(10, 16); float hmax = hmax0; var grass = new MB(); int put = 0;
                 for (int q = 0; q < nb * 3 && put < nb; q++)
                 {

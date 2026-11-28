@@ -27,6 +27,13 @@ namespace AbyssAngler
                     boxes.Add(b);
                 }
             }
+            // 再加逻辑里的整块障碍（屋台整块、饵盒、鱼篓、池边、竿架、石灯笼、房间家具）—— 11-28 用户：鱼卡在屋台立柱和暖帘之间过不去：
+            //   只用零件各自的小盒子时，立柱左右两边的推力互相抵消、鱼就楔在缝里；整块屋台是实心的，没有缝可钻
+            if (app.game != null) foreach (var o in app.game.L.obstacles)
+            {
+                var b = new Bounds(); b.SetMinMax(new Vector3(o.minX, o.minY, o.minZ), new Vector3(o.maxX, o.maxY, o.maxZ));
+                if (b.max.y >= 0.45f) boxes.Add(b);
+            }
             return boxes;
         }
 

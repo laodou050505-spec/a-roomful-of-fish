@@ -14,7 +14,17 @@ namespace AbyssAngler
         /// <summary>正文：霞鹜文楷</summary>
         public static TMP_FontAsset Body => body ? body : body = Make("Fonts/LXGWWenKai-Regular", 64);
         /// <summary>大字：毛笔</summary>
-        public static TMP_FontAsset Brush => brush ? brush : brush = Make("Fonts/MaShanZheng", 80);
+        public static TMP_FontAsset Brush
+        {
+            get
+            {
+                if (brush) return brush;
+                brush = Make("Fonts/MaShanZheng", 80);
+                // 11-28 用户：字里不能出现方块 —— 毛笔字体只覆盖常用字（缺 鮟 鲀 · → ∞ ★），缺的字自动用霞鹜文楷补（测试 36 逐字巡检）
+                brush.fallbackFontAssetTable = new System.Collections.Generic.List<TMP_FontAsset> { Body };
+                return brush;
+            }
+        }
 
         /// <summary>size = 字高（米）；width / height = 文字框（米，超出自动缩小）</summary>
         public static TextMeshPro Text(Transform parent, string s, float size, Color c, Vector3 pos, float width, float height, bool brushFont = false, TextAlignmentOptions align = TextAlignmentOptions.Center)

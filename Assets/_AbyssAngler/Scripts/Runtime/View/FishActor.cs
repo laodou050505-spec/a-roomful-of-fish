@@ -37,16 +37,56 @@ namespace AbyssAngler
             {
                 mats = new Material[rs.Length]; for (int i = 0; i < rs.Length; i++) mats[i] = rs[i].material;   // 每条鱼自己一份材质（摆尾相位不同）
             }
+            // 11-28 用户：不同体型的鱼游法要不一样 —— 鳗整条 S 形（4）、鲸尾巴上下拍 + 胸鳍划水（3）；鳐（2）在导入时就设好了
+            float axis = fishId is "amber" or "thundereel" ? 4 : fishId == "moonwhale" ? 3 : -1;
+            if (axis > 0) foreach (var m in mats) m.SetFloat("_SwimAxis", axis);
+            if (fishId == "moonwhale") WhaleFins(rs, mats);
             ampBase = src.HasProperty(IdAmp) ? src.GetFloat(IdAmp) : 0.12f;
             foreach (var m in mats) { if (m.HasProperty(IdFreq)) m.SetFloat(IdFreq, 0); }
             var b = AA.BoundsOf(o); baseLen = Mathf.Max(b.size.z, 0.01f); o.transform.SetParent(parent, false);   // 先量再挂父物体（父物体转过身，量出来的就不是身长了）
             phase = Random.value * 10;
         }
+        // ── 鲸的胸鳍：按网格形状找出来（挂在肚子下方、身体前半段两侧的那部分），写进顶点色 G（0 鳍根 → 1 鳍尖），算出鳍根位置给着色器 ──
+        //   网格空间：身长沿 z（头在 +z）、横向 x、上 y。每个网格只算一次，所有月鲸共用处理好的副本。
+        static readonly System.Collections.Generic.Dictionary<Mesh, (Mesh m, Vector4 hinge)> finCache = new();
+        static void WhaleFins(Renderer[] rs, Material[] mats)
+        {
+            for (int ri = 0; ri < rs.Length; ri++)
+            {
+                var mf = rs[ri].GetComponent<MeshFilter>(); if (!mf || !mf.sharedMesh) continue;
+                if (!finCache.TryGetValue(mf.sharedMesh, out var done))
+                {
+                    var src = mf.sharedMesh; var v = src.vertices; var col = src.colors; if (col == null || col.Length != v.Length) { col = new Color[v.Length]; for (int i = 0; i < col.Length; i++) col[i] = new Color(0, 0, 0, 1); }
+                    var b = src.bounds; float len = b.size.z, zTop = b.max.z; const int N = 48; var bottom = new float[N]; for (int k = 0; k < N; k++) bottom[k] = float.MaxValue;
+                    int St(float z) => Mathf.Clamp((int)((zTop - z) / len * N), 0, N - 1);   // 0 头 → N 尾
+                    for (int i = 0; i < v.Length; i++) if (Mathf.Abs(v[i].x) < len * 0.05f) { int k = St(v[i].z); bottom[k] = Mathf.Min(bottom[k], v[i].y); }
+                    for (int k = 0; k < N; k++) if (bottom[k] == float.MaxValue) bottom[k] = k > 0 ? bottom[k - 1] : b.min.y;
+                    float hx = 0, hy = 0; int hn = 0;
+                    for (int i = 0; i < v.Length; i++)
+                    {
+                        float t = (zTop - v[i].z) / len; float fin = 0;
+                        if (t > 0.12f && t < 0.6f && Mathf.Abs(v[i].x) > len * 0.05f)
+                        {
+                            float bo = bottom[St(v[i].z)]; fin = Mathf.Clamp01((bo + len * 0.03f - v[i].y) / (len * 0.16f));
+                            fin *= Mathf.SmoothStep(0.12f, 0.2f, t) * (1 - Mathf.SmoothStep(0.5f, 0.6f, t));
+                            if (fin > 0.02f && fin < 0.2f) { hx += Mathf.Abs(v[i].x); hy += v[i].y; hn++; }
+                        }
+                        col[i].g = fin;
+                    }
+                    var m = Object.Instantiate(src); m.name = src.name + "_fins"; m.colors = col;
+                    done = (m, hn > 0 ? new Vector4(hx / hn, hy / hn, 0, 0) : Vector4.zero); finCache[src] = done;
+                }
+                mf.sharedMesh = done.m; if (ri < mats.Length) mats[ri].SetVector("_FinHinge", done.hinge); else foreach (var mm in mats) mm.SetVector("_FinHinge", done.hinge);
+            }
+        }
+
         public void SetSize(float metres) => root.localScale = Vector3.one * (metres / baseLen);
         /// <param name="maxDeg">每秒最多转多少度（11-28 用户：鱼转身不能一下子掉过头 —— 真鱼是顺着身子划弧线慢慢转；大鱼传更小的值）</param>
         public void Face(Vector3 dir, float rate = 99, float dt = 1, float maxDeg = 140f)
         {
-            if (dir.sqrMagnitude < 1e-6f) return; var f0 = root.forward; var q = Quaternion.LookRotation(dir, Vector3.up); var r0 = root.rotation;
+            if (dir.sqrMagnitude < 1e-6f) return; var f0 = root.forward; var r0 = root.rotation;
+            // 11-28 用户：鲸一直“托马斯回旋” —— 头快竖直（跃出 / 扎下去）时拿世界上方当参考轴会算不稳、绕竖轴乱转 → 那时改用鱼自己当前的“上方”
+            var q = Quaternion.LookRotation(dir, Mathf.Abs(Vector3.Dot(dir.normalized, Vector3.up)) > 0.85f ? root.up : Vector3.up);
             root.rotation = rate > 50 ? q : Quaternion.Slerp(r0, q, 1 - Mathf.Exp(-rate * dt));
             if (rate <= 50) root.rotation = Quaternion.RotateTowards(r0, root.rotation, maxDeg * dt);
             // 转弯带身子：偏航角速度 → 身体弯向转弯内侧（每秒转 90° ≈ 弯 0.6）

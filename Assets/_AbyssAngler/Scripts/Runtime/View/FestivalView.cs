@@ -4,7 +4,7 @@
 //   0~14 s  天空全开：墙边的云堤一圈圈退下去（Game.EnvelopTarget 在满堂祭时 = 1）；10 s 起转入夜，星星亮起来
 //   3~14 s  百鱼巡游：房间里原来养的鱼先加入，图鉴里房间里还没有的种类一条接一条从池子里跃出加入，三条传说压轴最后出场；
 //           不排队 —— 像一群鱼：大家跟着一个绕着玩家慢慢盘旋上升的“领头点”，各自有一个会慢慢漂的偏位、彼此避让、顺着邻居的方向游，前后拉开成一团
-//           月鲸太大，单独在更高处绕大圈、慢慢翻身
+//           月鲸太大，单独在更高处绕大圈（转弯时轻轻侧倾，不翻身）
 //   22~36 s 天灯：池面一盏盏纸天灯升起来飘向天空；24~38 s 花火：打开的夜空里开出柔和的花火（颜色取自鱼身上的颜色，声音轻）
 //   40 s    收尾：面前垂下一张金边长卷“鱼满堂”+ 称号“满堂主人”+ 收集 23 / 23、用了几天、总收入；捏一下收起
 //   收起后：巡游里新跃出的鱼一条条潜回池子；房间里原来的鱼游回原来的位置、接着自己游；天色慢慢回到当前时刻
@@ -25,10 +25,10 @@ namespace AbyssAngler
 
         class Swimmer
         {
-            public FishActor actor; public FishInstance fi; public Vector3 pos, vel, home, offset; public float lag, size, ph, joinT, leapT; public Vector3 leapFrom; public bool fromRoom, leaping, diving, gone, whale;
+            public FishActor actor; public FishInstance fi; public Vector3 pos, vel, home, offset; public float lag, size, ph, joinT, leapT; public Vector3 leapFrom; public float diveT = -1, diveDur; public Vector3 dv0, dv1, dv2, dv3; public bool home2, splashed; public bool fromRoom, leaping, diving, gone, whale;
         }
         readonly List<Swimmer> school = new(); readonly Queue<string> toSpawn = new(); float spawnT;
-        class Lantern { public Transform t; public Vector3 p; public float age, ph, life; }
+        class Lantern { public Transform t; public Vector3 p, scale; public float age, ph, life; }
         readonly List<Lantern> lanterns = new(); float lanternT, fireT;
         class Shell { public Vector3 a, b; public float age, dur; public Color c; }
         readonly List<Shell> shells = new();
@@ -58,6 +58,7 @@ namespace AbyssAngler
             var ink = new Color(0.13f, 0.06f, 0.03f);
             cardHead = TextKit.Text(cardPaper, "", 0.07f, ink, new Vector3(0, -0.1f, -0.001f), 0.34f, 0.1f, true);
             for (int i = 0; i < cardLines.Length; i++) cardLines[i] = TextKit.Text(cardPaper, "", i == cardLines.Length - 1 ? 0.016f : 0.022f, i == cardLines.Length - 1 ? new Color(0.32f, 0.2f, 0.12f) : ink, new Vector3(0, -0.19f - i * 0.052f, -0.001f), 0.34f, 0.042f);
+            cardLines[1].color = new Color(0.66f, 0.17f, 0.11f); cardLines[1].fontSize *= 1.35f; cardLines[1].fontStyle = TMPro.FontStyles.Bold; cardLines[1].richText = true;
             PaperKit.Seal(cardPaper, "square1", 0.045f, new Vector3(0.13f, -0.44f, -0.0012f), -8);
             card.gameObject.SetActive(false);
         }
@@ -85,7 +86,8 @@ namespace AbyssAngler
             foreach (var uid in G.room) if (G.fishes.TryGetValue(uid, out var fi))
             {
                 have.Add(fi.id);
-                school.Add(new Swimmer { fi = fi, fromRoom = true, pos = fi.swim.pos, vel = fi.swim.vel, home = fi.swim.pos, offset = RandOffset(), lag = Random.Range(-4.5f, 0.5f), ph = Random.value * 10, joinT = 4f + Random.value * 1.5f, whale = fi.id == "moonwhale" });
+                var home = fi.swim.pos; { var hd = home - Head; float need = G.HeadClearPublic(fi.swim) + 0.3f; if (hd.magnitude < need) home = G.ClampSwim(Head + (hd.sqrMagnitude > 1e-4f ? hd.normalized : Vector3.forward) * need, fi.swim.size); }   // 原位离头太近就往外挪（回家不回到脸前）
+                school.Add(new Swimmer { fi = fi, fromRoom = true, pos = fi.swim.pos, vel = fi.swim.vel, home = home, offset = RandOffset(), lag = Random.Range(-4.5f, 0.5f), ph = Random.value * 10, joinT = 4f + Random.value * 1.5f, whale = fi.id == "moonwhale" });
             }
             // 房间里还没有的种类：一条接一条从池子里跃出（普通鱼打散顺序，三条传说压轴）
             foreach (var f in Defs.FISH.Where(f => !f.legend && !have.Contains(f.id)).OrderBy(_ => Random.value)) toSpawn.Enqueue(f.id);
@@ -102,7 +104,7 @@ namespace AbyssAngler
         Vector3 Turn(Swimmer s, Vector3 desired, float dt, float dv, float minSp)
         {
             float len = s.size > 0 ? s.size : s.fi != null ? FishLook.RoomSize(Defs.FISH_BY_ID[s.fi.id], s.fi.len) : 0.3f;
-            float maxDeg = (s.whale ? 22f : len > 0.9f ? 40f : 75f) * (s.diving ? 1.6f : 1f);   // 扎回池子时转得急一些（还是弧线）
+            float maxDeg = (s.whale ? 22f : len > 0.9f ? 40f : 75f) * Mathf.Lerp(3f, 1f, Mathf.Clamp01(s.vel.magnitude / 0.35f));   // 游得慢时能拧得急一点（真鱼慢下来能原地拧身），快时划大弧
             float cs = s.vel.magnitude, ds = desired.magnitude;
             if (cs < 1e-3f) return Vector3.MoveTowards(s.vel, desired, dv);
             var dir = ds > 1e-4f ? Vector3.RotateTowards(s.vel / cs, desired / ds, maxDeg * Mathf.Deg2Rad * dt, 0f) : s.vel / cs;
@@ -148,7 +150,7 @@ namespace AbyssAngler
             if (st == St.Outro)
             {
                 outroT += dt;
-                if ((outroT > 7f && school.All(s => s.fromRoom || s.gone)) || outroT > 25f) Finish();   // 25 秒兜底
+                if ((outroT > 7f && school.All(s => s.gone || (s.fromRoom && s.home2))) || outroT > 30f) Finish();   // 新跃出的都潜回去、原来的都回到原位；30 秒兜底（之后房间里的鱼从当时的位置接着游）
             }
         }
 
@@ -161,7 +163,7 @@ namespace AbyssAngler
                 Vector3 target; float maxSp = 1.05f, accMax = 2.2f;
                 if (s.whale)
                 {
-                    // 月鲸：在更高处单独绕大圈，慢慢翻身
+                    // 月鲸：在更高处单独绕大圈（不翻身）
                     float ang = t * 0.25f + 1.3f; target = new Vector3(hp.x + Mathf.Cos(ang) * 3.2f, 2.9f + 0.2f * Mathf.Sin(t * 0.3f), hp.z + Mathf.Sin(ang) * 3.2f); maxSp = 0.9f; accMax = 0.9f;
                 }
                 else
@@ -173,13 +175,40 @@ namespace AbyssAngler
                     var off = s.offset + drift; target = lp + side * off.x + Vector3.up * off.y + fwd * off.z;
                 }
                 bool homeward = st == St.Outro && s.fromRoom, diving = st == St.Outro && !s.fromRoom; s.diving = diving;   // 新跃出来的（月鲸也是）都潜回池子
-                if (homeward) { target = s.home; maxSp = 0.6f; }
-                if (diving)
+                if (homeward) { target = s.home; float dh0 = (s.home - s.pos).magnitude; maxSp = Mathf.Clamp(dh0 * 0.7f, 0.12f, 0.6f); if (dh0 < 0.15f) s.home2 = true; }   // 11-28：靠近原位时减速（转得过弯），到了就算回家
+                if (diving && s.diveT < 0 && !s.leaping && outroT >= (s.whale ? 4.5f : 0.3f * (i % 14)))
                 {
-                    // 潜回池子：一条条错开，先飞到池子上方，再一头扎下去
-                    if (outroT < 0.25f * i % 4f) { } else { var over = new Vector3(L.holeC.x, AALayout.PondC.y + 0.5f, L.holeC.z) + new Vector3(Mathf.Cos(s.ph) * 0.3f, 0, Mathf.Sin(s.ph) * 0.3f); target = new Vector3(over.x, AALayout.PondC.y - 0.4f, over.z); if (new Vector2(s.pos.x - over.x, s.pos.z - over.z).sqrMagnitude > 0.16f && s.pos.y > AALayout.PondC.y + 0.3f) target = over; maxSp = 1.2f; }
-                    if (s.pos.y < AALayout.PondC.y && !s.gone && new Vector2(s.pos.x - L.holeC.x, s.pos.z - L.holeC.z).magnitude > L.holeR * 0.9f) s.pos.y = AALayout.PondC.y + 0.02f;   // 只从池口扎下去（不钻地板）
-                    if (s.pos.y < AALayout.PondC.y && !s.gone) { s.gone = true; app.fx.Splash(s.pos, 0.6f); app.ripples.Add(s.pos, 1f); app.sfx.Play("splash", s.pos, 0.22f, Random.Range(1f, 1.3f)); if (s.actor != null) s.actor.Destroy(); continue; }
+                    // 11-28 用户：最后雷鳗和月鲸回不去（试了两次都一样）—— 原来靠转向去“对准”池口，大鱼转得慢、一直绕着池口转 →
+                    //   改成一条定好的曲线（三次贝塞尔）：从现在的位置顺着现在的游向出发 → 绕到池口正上方 → 竖直扎进池口中心，一定进得去
+                    float big = Mathf.Max(0.3f, Size(s));
+                    s.dv0 = s.pos; var d0 = s.vel.sqrMagnitude > 1e-4f ? s.vel.normalized : Vector3.forward;
+                    s.dv3 = new Vector3(L.holeC.x, AALayout.PondC.y - 0.35f - big * 0.6f, L.holeC.z);
+                    s.dv1 = s.dv0 + d0 * (0.6f + big * 0.8f); s.dv1.y = Mathf.Max(s.dv1.y, 0.8f);
+                    s.dv2 = s.dv3 + Vector3.up * (1.2f + big * 1.2f);
+                    // 曲线别穿过屋台等道具：沿线取 16 个点查，碰到就把中段抬高再试（最多 5 次）
+                    for (int tr = 0; tr < 5; tr++)
+                    {
+                        bool hit = false;
+                        for (int q = 1; q < 15 && !hit; q++) { float kk = q / 15f, uu = 1 - kk; var pp = uu * uu * uu * s.dv0 + 3 * uu * uu * kk * s.dv1 + 3 * uu * kk * kk * s.dv2 + kk * kk * kk * s.dv3; if (pp.y > AALayout.PondC.y + 0.3f && AAObstacles.Push(app, pp, Radius(s)).sqrMagnitude > 1e-6f) hit = true; }
+                        if (!hit) break; s.dv1.y += 0.45f; s.dv2.y += 0.45f;
+                    }
+                    float approx = (s.dv1 - s.dv0).magnitude + (s.dv2 - s.dv1).magnitude + (s.dv3 - s.dv2).magnitude;
+                    s.diveDur = approx / (s.whale ? 0.75f : big > 0.9f ? 0.95f : 1.25f); s.diveT = 0;
+                }
+                if (diving && s.diveT >= 0)
+                {
+                    s.diveT += dt; float k = Mathf.Clamp01(s.diveT / s.diveDur), u1 = 1 - k;
+                    var p = u1 * u1 * u1 * s.dv0 + 3 * u1 * u1 * k * s.dv1 + 3 * u1 * k * k * s.dv2 + k * k * k * s.dv3;
+                    s.vel = (p - s.pos) / Mathf.Max(dt, 1e-4f); s.pos = p;
+                    if (!s.splashed && p.y < AALayout.PondC.y + 0.05f) { s.splashed = true; app.fx.Splash(new Vector3(p.x, AALayout.PondC.y, p.z), s.whale ? 1.8f : Mathf.Max(0.6f, Size(s))); app.ripples.Add(p, s.whale ? 1.8f : 1f); app.sfx.Play("splash", p, s.whale ? 0.5f : 0.22f, s.whale ? 0.7f : Random.Range(1f, 1.3f)); }
+                    if (s.actor != null)
+                    {
+                        var m = s.actor; m.root.position = p; m.Clip(AALayout.PondC.y, 1);   // 扎进水里的部分不画（和出水一样）
+                        var tg = 3 * u1 * u1 * (s.dv1 - s.dv0) + 6 * u1 * k * (s.dv2 - s.dv1) + 3 * k * k * (s.dv3 - s.dv2);
+                        m.Face(tg, 6f, dt, s.whale ? 70f : 160f); m.amp = 1f; m.freq = s.whale ? 3f : 9f; m.flop = 0; m.hopScale = 0; m.Tick(dt);
+                    }
+                    if (k >= 1) { s.gone = true; if (s.actor != null) s.actor.Destroy(); }
+                    continue;
                 }
                 if (s.leaping)
                 {
@@ -187,6 +216,7 @@ namespace AbyssAngler
                     s.leapT += dt; float k = Mathf.Clamp01(s.leapT / 1.1f); var mid = Vector3.Lerp(s.leapFrom, target, 0.4f) + Vector3.up * 0.6f;
                     var p = Vector3.Lerp(Vector3.Lerp(s.leapFrom, mid, k), Vector3.Lerp(mid, target, k), k); s.vel = (p - s.pos) / Mathf.Max(dt, 1e-4f); s.pos = p;
                     if (k >= 1) s.leaping = false; if (Random.value < dt * 20 && k < 0.5f) app.fx.Drop(p, s.size);
+                    if (s.actor != null) s.actor.Clip(k < 0.6f ? AALayout.PondC.y : 0, k < 0.6f ? 1 : 0);   // 还在水里的那截不画（出水和潜回一样）
                 }
                 else if (s.fromRoom && t < s.joinT && st == St.Run) { /* 原来房间里的鱼：先自己游一小会儿，再慢慢弯过去并进鱼群 */ var want = Vector3.ClampMagnitude((target - s.pos) * 0.4f, 0.5f); s.vel = Turn(s, want, dt, 0.8f * dt, 0.15f); s.pos += s.vel * dt; s.pos += AAObstacles.Push(app, s.pos, Radius(s)); }
                 else
@@ -206,7 +236,8 @@ namespace AbyssAngler
                     // 道具（屋台、石灯笼……）：快碰到时往外 / 往上拐
                     float rr = Radius(s); var pu = AAObstacles.Push(app, s.pos + s.vel * 0.35f, rr); if (pu.sqrMagnitude > 0) desired += pu * 6f + Vector3.up * pu.magnitude * 2f;
                     // 11-28 用户：鱼转身不能一下子掉头 —— 速度方向每秒最多转一定角度（小鱼 75°、传说 40°、月鲸 22°），一直往前游着，掉头就是一道弧线
-                    s.vel = Turn(s, desired, dt, accMax * dt, homeward && (s.pos - s.home).sqrMagnitude < 0.04f ? 0f : s.whale ? 0.25f : 0.3f);
+                    if (homeward && s.home2) desired = Vector3.ClampMagnitude((s.home - s.pos) * 1.5f, 0.12f);   // 到家了：在原位附近慢慢停住
+                    s.vel = Turn(s, desired, dt, accMax * dt, homeward ? 0f : s.whale ? 0.25f : 0.3f);
                     s.pos += s.vel * dt;
                     s.pos += AAObstacles.Push(app, s.pos, rr);   // 兜底：不管怎么游，鱼身中心离道具始终至少一个半径（不穿模）
                     { var th = s.pos - hp; float lh = th.magnitude, hmin = 0.45f + Size(s) * 0.4f; if (lh < hmin && lh > 1e-4f) s.pos = hp + th / lh * hmin; }   // 兜底：离头最近也有半个身长多
@@ -224,7 +255,7 @@ namespace AbyssAngler
                 {
                     var m = s.actor; m.root.position = s.pos; float spd = s.vel.magnitude;
                     if (spd > 0.02f) m.Face(new Vector3(s.vel.x, Mathf.Clamp(s.vel.y, -spd * 0.5f, spd * 0.5f), s.vel.z), s.whale ? 1.5f : 4f, dt, s.whale ? 30f : s.size > 0.9f ? 60f : (s.leaping ? 240f : 110f));
-                    if (s.whale) m.root.rotation *= Quaternion.AngleAxis(Mathf.Sin(t * 0.35f) * 25f, Vector3.forward);
+                    if (s.whale) m.root.rotation *= Quaternion.AngleAxis(Mathf.Clamp(-m.turn * 22f, -14f, 14f), Vector3.forward);   // 11-28：不来回侧滚，只在转弯时轻轻侧倾
                     m.amp = 0.75f + spd * 0.9f; m.freq = (s.whale ? 2f : 6f) + spd * (s.whale ? 2f : 10f); m.flop = 0; m.hopScale = 0; m.Tick(dt);
                 }
             }
@@ -237,7 +268,8 @@ namespace AbyssAngler
             foreach (var lg in o.GetComponentsInChildren<LODGroup>()) lg.ForceLOD(1);
             float ang = Random.value * 6.28f, q = Mathf.Sqrt(Random.value) * L.holeR * 0.6f;
             var p = new Vector3(L.holeC.x + Mathf.Cos(ang) * q, AALayout.PondC.y + 0.05f, L.holeC.z + Mathf.Sin(ang) * q);
-            lanterns.Add(new Lantern { t = o.transform, p = p, ph = Random.value * 6.28f, life = Random.Range(18f, 24f) });
+            foreach (var li in o.GetComponentsInChildren<Light>()) Destroy(li);   // 11-28 用户：灯笼不要灯光，正常模型就行
+            lanterns.Add(new Lantern { t = o.transform, p = p, scale = o.transform.localScale, ph = Random.value * 6.28f, life = Random.Range(18f, 24f) });
         }
         void TickIdleLanterns(float dt)
         {
@@ -252,8 +284,7 @@ namespace AbyssAngler
                 var l = lanterns[i]; l.age += dt;
                 l.p += new Vector3(Mathf.Sin(l.age * 0.5f + l.ph) * 0.03f, 0.16f, Mathf.Cos(l.age * 0.4f + l.ph) * 0.03f) * dt;
                 float fade = Mathf.Clamp01(l.age / 1.5f) * (1 - Mathf.SmoothStep(0, 1, (l.p.y - 3.6f) / 1.2f));
-                l.t.position = l.p; l.t.rotation = Quaternion.Euler(Mathf.Sin(l.age + l.ph) * 4f, l.age * 6f, Mathf.Cos(l.age * 0.8f + l.ph) * 4f); l.t.localScale = l.t.localScale.normalized * l.t.localScale.magnitude;
-                bits.Emit(l.p + Vector3.down * 0.04f, Vector3.zero, new Color(1f, 0.72f, 0.4f, 0.75f * fade), 0.45f * Mathf.Max(0.2f, fade), 0.05f);
+                l.t.position = l.p; l.t.rotation = Quaternion.Euler(Mathf.Sin(l.age + l.ph) * 4f, l.age * 6f, Mathf.Cos(l.age * 0.8f + l.ph) * 4f); l.t.localScale = l.scale * Mathf.Max(0.001f, fade);   // 11-28 用户：灯笼不要灯光 → 去掉光晕，只是模型；飞远时慢慢缩小消失（出水时也是慢慢长出来）
                 if (fade <= 0.01f && l.age > 2f || l.age > l.life) { Destroy(l.t.gameObject); lanterns.RemoveAt(i); }
             }
         }
@@ -282,7 +313,7 @@ namespace AbyssAngler
         {
             bool en = Loc.IsEn; cardHead.font = en ? TextKit.Body : TextKit.Brush; cardHead.text = Loc.T("鱼满堂");
             cardLines[0].text = Loc.T("二十三种鱼，都在这里了");
-            cardLines[1].text = $"{Loc.T("称号")}  {Loc.T(G.Title)}";
+            cardLines[1].text = DawnView.TitleLine(G.Title, false);   // 称号醒目（和天亮卷轴一致；字号颜色在创建时设）
             cardLines[2].text = Loc.T("用了 {0} 天", G.day);
             cardLines[3].text = $"{Loc.T("总收入")}  {Loc.T("{0} 文", Mathf.RoundToInt(G.total.coins))}";
             cardLines[4].text = Loc.T("捏一下，收起");

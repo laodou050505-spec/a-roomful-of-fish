@@ -33,11 +33,17 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _AAHi: 0
     - _ClipDir: 0
     - _ClipY: 0
     - _Cull: 2
     - _EmisRim: 0
     - _Fin: 0.2
+    - _FlopBend: 0
+    - _FlopHop: 0
+    - _FlopPivot: 0.38
+    - _FlopPlane: 0
+    - _FlopTail: 0
     - _GlowTol: 0.22
     - _LampEmis: 0
     - _Pearl: 0.1
@@ -54,12 +60,13 @@ Material:
     - _SwimFreq: 5
     - _SwimLen: 0.99899393
     - _SwimPhase: 0
-    - _SwimSpan: 0.18520528
+    - _SwimSpan: 0.22612427
     - _Under: 0
     - _Wet: 0
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
     - _Emission: {r: 0, g: 0, b: 0, a: 0}
+    - _FinHinge: {r: 0, g: 0, b: 0, a: 0}
     - _GlowCol: {r: 0.34509805, g: 0.36078432, b: 0.5, a: 0.5}
     - _GlowKey: {r: 0.56471163, g: 0.5394796, b: 0.8879232, a: 1}
     - _PearlA: {r: 0.75, g: 0.95, b: 0.95, a: 1}

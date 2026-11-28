@@ -56,7 +56,8 @@ Shader "AA/Paper"
                     LIGHT_LOOP_END
                 #endif
                 if (!front) c *= _BackTint.rgb;
-                return half4(min(c, base.rgb * 1.12), 1);   // 最亮不超过纸本色 1.12 倍（防过曝，和鱼同一条线）
+                c = min(c, base.rgb * 1.12);
+                return half4(c, 1);   // 最亮不超过纸本色 1.12 倍（防过曝，和鱼同一条线）
             }
             ENDHLSL
         }

@@ -33,19 +33,45 @@ float3 aaFlop(float3 p, float thin)
     return p;
 }
 
-float3 aaSwim(float3 p, float thin)
+// 11-28 用户：鳐这种鱼游法要和普通鱼不一样、鲸的两片胸鳍要会动 → 按体型分开游法：
+//   _SwimAxis 0 / 1 普通鱼（左右摆尾）；2 鳐（慢慢扇翼）；3 鲸（尾巴上下拍 + 胸鳍划水，胸鳍 = 顶点色 G，鳍根 _FinHinge.xy）；4 鳗（从头到尾整条 S 形）
+// _FinHinge（x = 鳍根离中线的横向距离，y = 鳍根高度，物体空间，FishActor 按网格算好给）声明在各着色器的 UnityPerMaterial 里（SRP Batcher）
+float3 aaSwimEx(float3 p, float thin, float fin)
 {
-    if (_SwimAxis < 1.5) p = aaFlop(p, thin);
+    if (abs(_SwimAxis - 2) > 0.5) p = aaFlop(p, thin);
     else { p.y += _FlopHop * max(_SwimLen, 1e-4); }
     float body = (_SwimAxis < 0.5) ? p.x : p.z; float len = max(_SwimLen, 1e-4); float px = aaFromHead(body, len);
     float t = saturate(px / len); float ph = _AATime * _SwimFreq + _SwimPhase;
     if (_SwimAxis > 1.5)
     {
         // 蝠鲼：翼尖上下扇（波从身体传到翼尖），尾巴左右轻摆
-        float w = saturate(abs(p.x) / max(_SwimSpan * 0.5, 1e-4)); float flap = sin(ph * 0.55 - w * 1.6 - t * 1.4);
-        p.y += (_SwimAmp * 2.6 + abs(_FlopTail) * 0.5) * _SwimSpan * flap * w * w;   // 离水时翼扇得更猛
-        p.x += _SwimAmp * 0.45 * len * sin(ph * 0.55 - t * 4.0) * pow(saturate(t * 1.8 - 0.8), 2);
+        // 11-28：扇得慢、幅度大（原来和普通鱼摆尾一样快，看起来像在抖）—— 一秒不到一下，波从翼根传到翼尖
+        float w = saturate(abs(p.x) / max(_SwimSpan * 0.5, 1e-4)); float flap = sin(ph * 0.3 - w * 1.9 - t * 1.6);
+        p.y += (_SwimAmp * 3.6 + abs(_FlopTail) * 0.5) * _SwimSpan * flap * w * w;   // 离水时翼扇得更猛
+        p.x += _SwimAmp * 0.45 * len * sin(ph * 0.3 - t * 4.0) * pow(saturate(t * 1.8 - 0.8), 2);
         p.x += thin * _SwimAmp * 0.12 * len * sin(ph * 1.7 - w * 6);       // 翼缘颤动
+        return p;
+    }
+    if (_SwimAxis > 3.5)
+    {
+        // 鳗：从头后面开始整条 S 形（一条身子上一个多波长），越往尾越大，头只轻轻跟着
+        float eg = 0.22 + 0.78 * t; float ew = sin(ph * 0.75 - t * 7.5) * eg;
+        p.x += _SwimAmp * len * 0.85 * ew + thin * _SwimAmp * len * 0.08 * sin(ph * 2.0 - t * 12.0);
+        p.y += _SwimAmp * len * 0.02 * sin(ph * 0.4 - t * 3.0);
+        return p;
+    }
+    if (_SwimAxis > 2.5)
+    {
+        // 鲸：尾巴上下拍（尾鳍是平的），慢；身体前半几乎不动
+        float wg = pow(t, 2.4); p.y += _SwimAmp * len * 1.3 * sin(ph * 0.5 - t * 3.0) * wg;
+        // 胸鳍划水：绕鳍根（沿身长方向的轴）慢慢张开 / 收回，同时往前后划一点；左右对称
+        if (fin > 0.001)
+        {
+            float side = p.x >= 0 ? 1 : -1; float a = (0.32 * sin(ph * 0.5 + 0.9) + 0.08) * fin * side;
+            float2 h = float2(side * _FinHinge.x, _FinHinge.y); float2 d = p.xy - h; float ca = cos(a), sa = sin(a);
+            p.xy = h + float2(d.x * ca - d.y * sa, d.x * sa + d.y * ca);
+            p.z += _SwimAmp * len * 0.5 * sin(ph * 0.5 - 0.6) * fin;
+        }
         return p;
     }
     float grow = pow(t, 1.85);                                    // 头 0 → 尾 1
@@ -56,4 +82,5 @@ float3 aaSwim(float3 p, float thin)
     p.y += _SwimAmp * len * 0.03 * sin(ph * 0.5 - t * 3.0) * grow;   // 起伏
     return p;
 }
+float3 aaSwim(float3 p, float thin) { return aaSwimEx(p, thin, 0); }
 #endif

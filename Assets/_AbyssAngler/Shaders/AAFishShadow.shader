@@ -5,6 +5,7 @@ Shader "AA/FishShadow"
 {
     Properties
     {
+        _FinHinge ("鲸胸鳍根（x 横向 y 高度）", Vector) = (0, 0, 0, 0)
         _Shadow ("影子颜色", Color) = (0.08, 0.22, 0.33, 1)
         _Alpha ("最浅处不透明度", Range(0, 1)) = 0.55
         _Fade ("每米变淡", Float) = 0.45
@@ -39,6 +40,7 @@ Shader "AA/FishShadow"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             CBUFFER_START(UnityPerMaterial)
             half4 _Shadow, _Glow; half _Alpha, _Fade; float _SwimAmp, _SwimFreq, _SwimLen, _SwimDir, _SwimCenter, _SwimPhase, _SwimAxis, _SwimSpan, _ClipY, _ClipDir, _FlopBend, _FlopTail, _FlopHop, _FlopPivot, _FlopPlane;
+            float4 _FinHinge;
             CBUFFER_END
             float4 _PondC; float _AATime, _AANight;
             #include "AASwim.hlsl"

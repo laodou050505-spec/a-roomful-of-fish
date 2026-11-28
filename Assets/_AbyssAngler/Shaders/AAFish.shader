@@ -8,6 +8,7 @@ Shader "AA/Fish"
 {
     Properties
     {
+        _FinHinge ("鲸胸鳍根（x 横向 y 高度）", Vector) = (0, 0, 0, 0)
         _BaseMap ("颜色贴图", 2D) = "white" {}
         _BaseColor ("颜色", Color) = (1, 1, 1, 1)
         _ShadowTint ("暗面色", Color) = (0.66, 0.58, 0.66, 1)
@@ -58,6 +59,7 @@ Shader "AA/Fish"
             CBUFFER_START(UnityPerMaterial)
             float4 _BaseMap_ST; half4 _BaseColor, _ShadowTint, _PearlA, _PearlB, _GlowCol, _GlowKey, _Emission; half _ShadowEdge, _ShadowSoft, _Fin, _Pearl, _Wet, _GlowTol;
             float _SwimAmp, _SwimFreq, _SwimLen, _SwimPhase, _SwimDir, _SwimCenter, _SwimAxis, _SwimSpan, _ClipY, _ClipDir, _FlopBend, _FlopTail, _FlopHop, _FlopPivot, _FlopPlane;
+            float4 _FinHinge;
             CBUFFER_END
             float _AATime, _AANight;
             struct A { float4 pos : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; half4 c : COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
@@ -66,7 +68,7 @@ Shader "AA/Fish"
             V vert(A i)
             {
                 UNITY_SETUP_INSTANCE_ID(i); V o; UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-                float3 p = aaSwim(i.pos.xyz, i.c.r); o.w = TransformObjectToWorld(p); o.cs = TransformWorldToHClip(o.w); o.n = TransformObjectToWorldNormal(i.n); o.uv = TRANSFORM_TEX(i.uv, _BaseMap); o.os = i.pos.xyz; o.c = i.c; return o;
+                float3 p = aaSwimEx(i.pos.xyz, i.c.r, i.c.g); o.w = TransformObjectToWorld(p); o.cs = TransformWorldToHClip(o.w); o.n = TransformObjectToWorldNormal(i.n); o.uv = TRANSFORM_TEX(i.uv, _BaseMap); o.os = i.pos.xyz; o.c = i.c; return o;
             }
             half4 frag(V i) : SV_Target
             {

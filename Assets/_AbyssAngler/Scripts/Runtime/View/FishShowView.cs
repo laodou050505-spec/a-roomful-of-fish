@@ -71,7 +71,7 @@ namespace AbyssAngler
                         // 11-28 传说出水（Game.LegendLandT：雷鳗 9 s / 灯笼巨鮟 10 s / 月鲸 11 s）：每条传说有自己的展示动作 ——
                         //   A 0~2 s   竖着、头朝上从池子远端慢慢拱出来（水面以下画成鱼影）
                         //   B 绕圈（Game.LegendCircleT 秒，顺时针）离开水面，在玩家头顶上方缓缓绕一大圈（顺着游的方向转身、身子跟着弯，转身每秒有上限；经过屋台等道具时从上方掠过），绕圈中途做专属动作：
-                        //             雷鳗：盘成 S 形“之”字游走两下，再一下绷直；月鲸：太大，绕在更高处，整条慢慢翻个身，抬尾拍一下；灯笼巨鮟：慢慢绕，头左右晃两下
+                        //             雷鳗：盘成 S 形“之”字游走两下，再一下绷直；月鲸：太大，绕在更高处，转弯时轻轻侧倾，抬尾拍一下；灯笼巨鮟：慢慢绕，头左右晃两下
                         //   C 1.5 s   慢慢落到面前的展示位置（绕完头本来就朝 +x，和展示朝向一致，不用掉头）
                         landing.t += dt; float t = landing.t; var hp = app.cam.transform.position;
                         float z0 = L.holeC.z + L.holeR * 0.45f, wy = AALayout.PondC.y;
@@ -128,7 +128,7 @@ namespace AbyssAngler
                             m.flop = Mathf.MoveTowards(m.flop, 0, dt); m.hopScale = 0;
                             m.amp = whale ? 0.55f : eel ? 1.1f : 0.8f; m.freq = whale ? 2.2f : eel ? 7f : 4.5f;
                             if (eel) { m.turn = Mathf.Lerp(m.turn, Mathf.Sin((u - 0.3f) / 0.42f * Mathf.PI * 4 + 1.2f) * 0.6f, win); if (u > 0.8f && u < 0.86f) { m.turn = 0; m.amp = 0.2f; } }   // 盘成 S 形游，再一下绷直
-                            if (whale && t < 2.3f + tB) { float roll = Mathf.SmoothStep(0, 1, (u - 0.32f) / 0.38f) * 360f; m.root.rotation *= Quaternion.AngleAxis(roll, Vector3.forward); if (u > 0.76f && !landing.slapped) { landing.slapped = true; m.Kick(14f, Mathf.PI * 0.5f); app.fx.Sparkle(pos - m.root.forward * size * 0.45f, 1.6f); app.sfx.Play("splash", pos, 0.5f, 0.6f); } }   // 慢慢翻个身，抬尾拍一下
+                            if (whale && t < 2.3f + tB) { m.root.rotation *= Quaternion.AngleAxis(Mathf.Clamp(-m.turn * 22f, -14f, 14f), Vector3.forward); if (u > 0.76f && !landing.slapped) { landing.slapped = true; m.Kick(6f, Mathf.PI * 0.5f); app.fx.Sparkle(pos - m.root.forward * size * 0.45f, 1.6f); app.sfx.Play("splash", pos, 0.5f, 0.6f); } }   // 11-28 用户：翻身像“托马斯回旋”很怪 → 不翻身，只在转弯时轻轻侧倾；抬尾拍一下
                             if (!eel && !whale && t < 2.3f + tB) m.root.rotation = Quaternion.AngleAxis(Mathf.Sin((u - 0.3f) / 0.42f * Mathf.PI * 4) * 24f * win, Vector3.up) * m.root.rotation;   // 灯笼巨鮟：头左右晃两下
                         }
                         if (t < 2f && Random.value < dt * 60) app.fx.Drop(new Vector3(target.x + Random.Range(-.25f, .25f), wy + Random.value * 0.4f, z0 + Random.Range(-.2f, .2f)), size);
@@ -196,12 +196,12 @@ namespace AbyssAngler
                 var f = Defs.FISH_BY_ID[fi.id]; var s = fi.swim; var m = For(fi); alive.Add(uid); Twin(fi, m, false);
                 m.SetSize(f.legend ? Mathf.Lerp(FishLook.ShowSize(f, fi.len), FishLook.RoomSize(f, fi.len), AA.Ease(s.grow)) : FishLook.RoomSize(f, fi.len) * Mathf.Min(1, 0.6f + s.grow * 0.4f));
                 m.root.position = s.pos; float sp = new Vector2(s.vel.x, s.vel.z).magnitude;
-                if (sp > 0.01f) { var d = new Vector3(s.vel.x, Mathf.Clamp(s.vel.y, -sp * 0.4f, sp * 0.4f), s.vel.z); m.Face(d, 4f, dt, f.legend ? 50f : 110f); }   // 逻辑里已经是顺滑的弧线，这里跟得紧一点（不会横着滑）
+                if (sp > 0.01f) { float pk = 0.4f * Mathf.Clamp01(sp / 0.15f); var d = new Vector3(s.vel.x, Mathf.Clamp(s.vel.y, -sp * pk, sp * pk), s.vel.z); m.Face(d, 4f, dt, f.legend ? 50f : 110f); }   // 11-28：游得慢时身子放平（慢速时一点上下抖动会被放大成来回点头）   // 逻辑里已经是顺滑的弧线，这里跟得紧一点（不会横着滑）
                 // 11-27 用户：空中的鱼别夸张扭、抬头别变形 → 进房间后扑腾慢慢停下（从手里放出来时还带着“捏尾巴甩头”的设置），只留左右摆尾
                 m.flop = Mathf.MoveTowards(m.flop, 0, dt * 1.2f); m.flopPivot = Mathf.MoveTowards(m.flopPivot, 0.38f, dt); m.planeMin = m.planeMax = 0; m.hopScale = 0;
                 m.amp = 0.75f + sp * 1.0f; m.freq = 6f + sp * 12f; Dry(uid, m, dt); m.Tick(dt);
                 var gc = FishLook.Glow(fi.id);
-                if (gc.HasValue && li < glows.Length) { var l = glows[li++]; l.transform.position = s.pos; l.color = gc.Value; l.intensity = 0.08f + 0.55f * night; }
+                if (gc.HasValue && !f.legend && li < glows.Length) {   /* 11-28：传说不往周围打彩光（太大，染一片） */ var l = glows[li++]; l.transform.position = s.pos; l.color = gc.Value; l.intensity = 0.08f + 0.55f * night; }
             }
             for (; li < glows.Length; li++) glows[li].intensity = 0;
             foreach (var uid in actors.Keys.ToList()) if (!alive.Contains(uid)) { if (twins.TryGetValue(uid, out var t)) { t.Destroy(); twins.Remove(uid); } actors[uid].Destroy(); actors.Remove(uid); }

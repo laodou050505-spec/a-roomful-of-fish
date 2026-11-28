@@ -47,7 +47,7 @@ namespace AbyssAngler
             var sh = PaperKit.Paper(0.62f, 0.24f, null, 811); var pg = new GameObject("Sheet"); pg.transform.SetParent(scrollPaper, false); pg.transform.localPosition = new Vector3(0, -0.12f, 0);
             pg.AddComponent<MeshFilter>().sharedMesh = sh.mesh; pg.AddComponent<MeshRenderer>().sharedMaterial = AA.Mat("washi");
             scrollText = TextKit.Text(scrollPaper, "", 0.11f, new Color(0.13f, 0.06f, 0.03f), new Vector3(sh.content.center.x - 0.04f, -0.12f + sh.content.center.y, -0.001f), sh.content.width * 0.8f, sh.content.height, true);
-            PaperKit.Seal(scrollPaper, "square1", 0.06f, new Vector3(0.23f, -0.18f, -0.0012f), -6);
+            PaperKit.Seal(scrollPaper, "square1", 0.085f, new Vector3(0.235f, -0.165f, -0.0012f), -6);   // 11-28：“传说”印章放大（原 6 cm 远看只是个小红点）
             var stamp = TextKit.Text(scrollPaper, "传说", 0.016f, new Color(0.98f, 0.94f, 0.88f), new Vector3(0.23f, -0.18f, -0.002f), 0.05f, 0.05f, true); stamp.name = "Stamp";
             scroll.gameObject.SetActive(false);
         }
@@ -141,16 +141,14 @@ namespace AbyssAngler
                 else if (fi.id == "lantern" && lanterns++ < 1)
                 {
                     var lp = c + fw * 0.56f * len + a.root.up * 0.2f * len; lurePos = lp; lureLen = len;
-                    float pulse = 0.5f + 0.5f * Mathf.Sin(now * 2.4f);
-                    bits.Emit(lp, Vector3.zero, LanternCol, len * (0.1f + 0.04f * pulse), 0.06f);
-                    bits.Emit(lp, Vector3.zero, new Color(1, 0.95f, 0.85f), len * (0.035f + 0.01f * pulse), 0.06f);
+                    // 11-28 用户：灯笼不要灯光，正常模型就行 → 额前的光晕去掉（模型上画的灯照旧）；只留萤火虫被它吸引过来
                 }
             }
             for (int i = arcUsed; i < arcs.Count; i++) if (arcs[i].enabled) arcs[i].enabled = false;
             if (lurePos.HasValue)
             {
                 float pulse = 0.5f + 0.5f * Mathf.Sin(now * 2.4f), night = app.Night;
-                lure.transform.position = lurePos.Value; lure.range = 1.4f * lureLen; lure.intensity = (0.25f + 0.75f * pulse) * Mathf.Lerp(0.35f, 1.2f, Mathf.Max(night, moodId == "lantern" ? moodK : 0));
+                lure.intensity = 0;   // 不往周围打光（原来会把旁边的月鲸肚子照成粉色）
                 app.fireflyLure = (moodId == "lantern" && moodK > 0.2f) || night > 0.5f ? lurePos : null;
             }
             else { lure.intensity = 0; if (!G.festival) app.fireflyLure = null; }
@@ -163,11 +161,11 @@ namespace AbyssAngler
             if (sv)
             {
                 // 11-28 逐帧自查：月鲸还在往下落时名牌横杆从鲸背上穿出来 → 名牌底边（纸垂下 0.26 m）始终在鱼身实际最高点上方 6 cm 以上，平滑跟着
-                float wantY = L.legendShow.y + (moodId == "moonwhale" ? 0.95f : 0.78f);
+                var showAt = G.LegendShowAt(moodId); float wantY = showAt.y + (moodId == "moonwhale" ? 0.95f : 0.78f);
                 if (topUid != moodUid) { topUid = moodUid; topRends = app.show.TryActor(moodUid, out var fa) ? fa.root.GetComponentsInChildren<Renderer>(true) : null; }
                 if (topRends != null) { float top = -99; foreach (var r in topRends) if (r && r.enabled && r.gameObject.activeInHierarchy) top = Mathf.Max(top, r.bounds.max.y); if (top > -50) wantY = Mathf.Max(wantY, top + 0.32f); }
                 scrollY = scrollY < -50 ? wantY : Mathf.Lerp(scrollY, wantY, 1 - Mathf.Exp(-dt * 5f));
-                var basePos = new Vector3(L.legendShow.x, scrollY, L.legendShow.z);
+                var basePos = new Vector3(showAt.x, scrollY, showAt.z);
                 scroll.position = basePos + Vector3.up * (1 - AA.Ease(Mathf.Min(1, scrollK * 1.6f))) * 0.4f;
                 var toCam = cam.position - scroll.position; toCam.y = 0; scroll.rotation = Quaternion.LookRotation(-toCam, Vector3.up) * Quaternion.Euler(0, 0, Mathf.Sin(now * 0.8f) * 1.2f);
                 scrollPaper.localScale = new Vector3(1, Mathf.Max(0.001f, AA.Ease(Mathf.Clamp01((scrollK - 0.35f) / 0.65f))), 1);   // 木轴先垂下来，纸再往下展开

@@ -13,7 +13,7 @@ namespace AbyssAngler
         };
         public static Color Hex(int h) => new(((h >> 16) & 255) / 255f, ((h >> 8) & 255) / 255f, (h & 255) / 255f);
         public static Color? Glow(string id) => glow.TryGetValue(id, out var c) ? c : null;
-        public static float ShowSize(FishDef f, float lenCm) => f.legend ? f.id switch { "thundereel" => 2.8f, "moonwhale" => 3.0f, _ => 1.9f } : lenCm / 100f;
-        public static float RoomSize(FishDef f, float lenCm) => f.legend ? f.id switch { "thundereel" => 1.5f, "moonwhale" => 1.7f, _ => 1.0f } : lenCm / 100f;
+        public static float ShowSize(FishDef f, float lenCm) => Defs.ShowSize(f, lenCm);
+        public static float RoomSize(FishDef f, float lenCm) => Defs.RoomSize(f, lenCm);   // 和逻辑同一份（11-28：原来两处各写一遍，改了一处另一处没跟上）
     }
 }
