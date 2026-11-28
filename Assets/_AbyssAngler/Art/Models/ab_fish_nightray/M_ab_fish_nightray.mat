@@ -55,12 +55,12 @@ Material:
     - _Swim: 0
     - _SwimAmp: 0.11
     - _SwimAxis: 2
-    - _SwimCenter: -0.00006109476
+    - _SwimCenter: -0.064046726
     - _SwimDir: 1
     - _SwimFreq: 5
-    - _SwimLen: 0.99899393
+    - _SwimLen: 0.818185
     - _SwimPhase: 0
-    - _SwimSpan: 0.22612427
+    - _SwimSpan: 0.99899393
     - _Under: 0
     - _Wet: 0
     m_Colors:

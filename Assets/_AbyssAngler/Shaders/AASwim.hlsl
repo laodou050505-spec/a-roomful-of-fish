@@ -42,7 +42,7 @@ float3 aaSwimEx(float3 p, float thin, float fin)
     else { p.y += _FlopHop * max(_SwimLen, 1e-4); }
     float body = (_SwimAxis < 0.5) ? p.x : p.z; float len = max(_SwimLen, 1e-4); float px = aaFromHead(body, len);
     float t = saturate(px / len); float ph = _AATime * _SwimFreq + _SwimPhase;
-    if (_SwimAxis > 1.5)
+    if (abs(_SwimAxis - 2) < 0.5)   // 只有鳐（11-28 修：原来写成 > 1.5，把鲸（3）和鳗（4）也拦进了扇翼分支，它们的游法一直没生效）
     {
         // 蝠鲼：翼尖上下扇（波从身体传到翼尖），尾巴左右轻摆
         // 11-28：扇得慢、幅度大（原来和普通鱼摆尾一样快，看起来像在抖）—— 一秒不到一下，波从翼根传到翼尖
@@ -54,9 +54,10 @@ float3 aaSwimEx(float3 p, float thin, float fin)
     }
     if (_SwimAxis > 3.5)
     {
-        // 鳗：从头后面开始整条 S 形（一条身子上一个多波长），越往尾越大，头只轻轻跟着
-        float eg = 0.22 + 0.78 * t; float ew = sin(ph * 0.75 - t * 7.5) * eg;
-        p.x += _SwimAmp * len * 0.85 * ew + thin * _SwimAmp * len * 0.08 * sin(ph * 2.0 - t * 12.0);
+        // 鳗（11-28 用户：雷鳗很长，游起来要像蛇，别像一条绷直的死鱼）：整条身子一道完整的 S 形行波从头传到尾 ——
+        //   一条身子上约 0.9 个波长；头也跟着摆（前半身的摆幅约是尾巴的一半），摆幅比普通鱼大一倍；波往后传得慢、身子像在水里“爬”
+        float eg = 0.5 + 0.5 * t; float ew = sin(ph * 0.6 - t * 5.7) * eg;
+        p.x += _SwimAmp * len * 1.6 * ew + thin * _SwimAmp * len * 0.08 * sin(ph * 2.0 - t * 12.0);
         p.y += _SwimAmp * len * 0.02 * sin(ph * 0.4 - t * 3.0);
         return p;
     }

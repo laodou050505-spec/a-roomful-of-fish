@@ -71,7 +71,7 @@ namespace AbyssAngler
                         // 11-28 传说出水（Game.LegendLandT：雷鳗 9 s / 灯笼巨鮟 10 s / 月鲸 11 s）：每条传说有自己的展示动作 ——
                         //   A 0~2 s   竖着、头朝上从池子远端慢慢拱出来（水面以下画成鱼影）
                         //   B 绕圈（Game.LegendCircleT 秒，顺时针）离开水面，在玩家头顶上方缓缓绕一大圈（顺着游的方向转身、身子跟着弯，转身每秒有上限；经过屋台等道具时从上方掠过），绕圈中途做专属动作：
-                        //             雷鳗：盘成 S 形“之”字游走两下，再一下绷直；月鲸：太大，绕在更高处，转弯时轻轻侧倾，抬尾拍一下；灯笼巨鮟：慢慢绕，头左右晃两下
+                        //             雷鳗：像蛇一样整条扭着，盘成 S 形“之”字游走两下；月鲸：太大，绕在更高处，转弯时轻轻侧倾，抬尾拍一下；灯笼巨鮟：慢慢绕，头左右晃两下
                         //   C 1.5 s   慢慢落到面前的展示位置（绕完头本来就朝 +x，和展示朝向一致，不用掉头）
                         landing.t += dt; float t = landing.t; var hp = app.cam.transform.position;
                         float z0 = L.holeC.z + L.holeR * 0.45f, wy = AALayout.PondC.y;
@@ -127,7 +127,7 @@ namespace AbyssAngler
                             m.root.rotation = landing.baseRot;
                             m.flop = Mathf.MoveTowards(m.flop, 0, dt); m.hopScale = 0;
                             m.amp = whale ? 0.55f : eel ? 1.1f : 0.8f; m.freq = whale ? 2.2f : eel ? 7f : 4.5f;
-                            if (eel) { m.turn = Mathf.Lerp(m.turn, Mathf.Sin((u - 0.3f) / 0.42f * Mathf.PI * 4 + 1.2f) * 0.6f, win); if (u > 0.8f && u < 0.86f) { m.turn = 0; m.amp = 0.2f; } }   // 盘成 S 形游，再一下绷直
+                            if (eel) { m.turn = Mathf.Lerp(m.turn, Mathf.Sin((u - 0.3f) / 0.42f * Mathf.PI * 4 + 1.2f) * 0.6f, win); m.amp = 1.25f; }   // 盘成 S 形游（11-28 用户：像蛇，别绷直 → 去掉“一下绷直”，一直扭着）
                             if (whale && t < 2.3f + tB) { m.root.rotation *= Quaternion.AngleAxis(Mathf.Clamp(-m.turn * 22f, -14f, 14f), Vector3.forward); if (u > 0.76f && !landing.slapped) { landing.slapped = true; m.Kick(6f, Mathf.PI * 0.5f); app.fx.Sparkle(pos - m.root.forward * size * 0.45f, 1.6f); app.sfx.Play("splash", pos, 0.5f, 0.6f); } }   // 11-28 用户：翻身像“托马斯回旋”很怪 → 不翻身，只在转弯时轻轻侧倾；抬尾拍一下
                             if (!eel && !whale && t < 2.3f + tB) m.root.rotation = Quaternion.AngleAxis(Mathf.Sin((u - 0.3f) / 0.42f * Mathf.PI * 4) * 24f * win, Vector3.up) * m.root.rotation;   // 灯笼巨鮟：头左右晃两下
                         }
@@ -145,6 +145,7 @@ namespace AbyssAngler
                             float a = AA.Ease(landing.t / 0.45f);
                             var p = landing.from + Vector3.up * Mathf.Lerp(-size * 0.55f, size * 0.22f, a);
                             var pull = app.rod.Tip - p; pull.y = Mathf.Max(pull.y, pull.magnitude * 0.9f);   // 被往上（往竿梢那边）拽
+                            if (FishLook.Flat(sf.id)) { var hz0 = new Vector3(pull.x, 0, pull.z); if (hz0.sqrMagnitude < 1e-4f) hz0 = Vector3.forward; pull = hz0.normalized + Vector3.up * 0.55f; }   // 鳐：平着出水（头微微抬起），不竖起来
                             m.root.position = p; m.root.rotation = Quaternion.LookRotation(pull.normalized, Vector3.up);
                             m.Clip(wy, 1); m.amp = 1.4f; m.freq = 16; m.flop = 1; m.flopPivot = 0.12f; m.hopScale = 0; m.planeMin = 0; m.planeMax = 0.4f; Twin(sf, m, true);
                             if (Random.value < dt * 30) app.fx.Drop(landing.from + Random.insideUnitSphere * size * 0.2f + Vector3.up * size * 0.15f, size);
@@ -157,6 +158,7 @@ namespace AbyssAngler
                             Vector3 Arc(float s) => Vector3.Lerp(Vector3.Lerp(a0, mid, s), Vector3.Lerp(mid, target, s), s);
                             var p = Arc(k); var head = Arc(k2) - p; if (head.sqrMagnitude < 1e-8f) head = Vector3.forward;
                             head = Vector3.Slerp(head.normalized, Quaternion.Euler(0, 90, 0) * Vector3.forward, k * k);   // 快到面前时转成侧身
+                            if (FishLook.Flat(sf.id)) { float hz1 = new Vector2(head.x, head.z).magnitude; head.y = Mathf.Clamp(head.y, -hz1 * 0.55f, hz1 * 0.55f); if (hz1 < 1e-3f) head = Vector3.forward; }   // 鳐：俯仰不超过约 30°
                             m.root.position = p; m.root.rotation = Quaternion.LookRotation(head, Vector3.up);
                             m.Clip(0, 0); m.amp = 1.2f; m.freq = 14; m.flop = Mathf.Lerp(1, 0.8f, k); m.flopPivot = Mathf.Lerp(0.12f, 0.38f, k); m.hopScale = 0; m.planeMin = 0; m.planeMax = 0.8f; Twin(sf, m, true);   // 吊在嘴上甩尾，越到面前越像正常扑腾
                             if (Random.value < dt * 40) app.fx.Drop(p, size);
@@ -183,7 +185,7 @@ namespace AbyssAngler
                 var f = Defs.FISH_BY_ID[fi.id]; var m = For(fi); alive.Add(fi.uid); Twin(fi, m, false);
                 float size = f.legend ? FishLook.RoomSize(f, fi.len) : FishLook.ShowSize(f, fi.len); m.SetSize(size);
                 var side = h.side == "left" ? 1f : -1f;   // 头朝身体中间前方垂下，不挡视线
-                var rot = Quaternion.Euler(72, side * 25, 0); m.root.rotation = Quaternion.Slerp(m.root.rotation, rot, 1 - Mathf.Exp(-dt * 10));
+                var rot = FishLook.Flat(fi.id) ? Quaternion.Euler(14, side * 25, 0) : Quaternion.Euler(72, side * 25, 0); m.root.rotation = Quaternion.Slerp(m.root.rotation, rot, 1 - Mathf.Exp(-dt * 10));   // 鳐：捏着尾巴平端着（头微微低），不竖着垂下来把背 / 肚皮对着人
                 m.root.position = h.pos + m.root.forward * (size * 0.46f); m.amp = 0.8f; m.freq = 9; m.flop = 0.9f; m.flopPivot = 0.92f; m.hopScale = 0.25f; m.planeMin = 0.6f; m.planeMax = 1.3f;   // 捏着尾巴：支点在尾巴上，甩的是头
                 if (m.Kicked) app.sfx.Play("flop", m.root.position, 0.75f, Random.Range(0.85f, 1.2f));
                 Dry(fi.uid, m, dt); m.Tick(dt);

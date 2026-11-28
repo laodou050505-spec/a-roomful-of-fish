@@ -20,12 +20,12 @@ namespace AbyssAngler
     {
         AAApp app; Game G => app.game; Layout L => app.game.L;
         enum St { Idle, Run, Card, Outro }
-        St st = St.Idle; float t, outroT, idleLanternT = 20;
+        St st = St.Idle; float t, outroT, idleLanternT = 20, calmT;
         GlowBits bits; Transform root;
 
         class Swimmer
         {
-            public FishActor actor; public FishInstance fi; public Vector3 pos, vel, home, offset; public float lag, size, ph, joinT, leapT; public Vector3 leapFrom; public float diveT = -1, diveDur; public Vector3 dv0, dv1, dv2, dv3; public bool home2, splashed; public bool fromRoom, leaping, diving, gone, whale;
+            public FishActor actor; public FishInstance fi; public Vector3 pos, vel, home, offset; public float lag, size, ph, joinT, leapT; public Vector3 leapFrom; public float diveT = -1, diveDur; public Quaternion baseRot; public bool baseSet; public Vector3 dv0, dv1, dv2, dv3; public bool home2, splashed; public bool fromRoom, leaping, diving, gone, whale;
         }
         readonly List<Swimmer> school = new(); readonly Queue<string> toSpawn = new(); float spawnT;
         class Lantern { public Transform t; public Vector3 p, scale; public float age, ph, life; }
@@ -128,7 +128,10 @@ namespace AbyssAngler
             if (app == null || G == null) return;
             if (st == St.Idle)
             {
-                if (G.FestivalPending && G.phase == "play" && G.rod.state == "empty" && !G.Busy && !G.dawnWait && !G.InTut && !app.interaction.menuCat) Begin();
+                // 条件满足并且安静了 2 秒才开始（最后一条是传说时：出水 → 展示 → 名牌收起、氛围淡回去 → 停一停 → 满堂祭）
+                bool ready = G.FestivalPending && G.phase == "play" && G.rod.state == "empty" && !G.Busy && !G.dawnWait && !G.InTut && !app.interaction.menuCat && !app.legend.Busy;
+                calmT = ready ? calmT + dt : 0;
+                if (calmT > 2f) { calmT = 0; Begin(); }
                 else { TickIdleLanterns(dt); TickLanterns(dt); return; }
             }
             t += dt;
@@ -205,7 +208,8 @@ namespace AbyssAngler
                     {
                         var m = s.actor; m.root.position = p; m.Clip(AALayout.PondC.y, 1);   // 扎进水里的部分不画（和出水一样）
                         var tg = 3 * u1 * u1 * (s.dv1 - s.dv0) + 6 * u1 * k * (s.dv2 - s.dv1) + 3 * k * k * (s.dv3 - s.dv2);
-                        m.Face(tg, 6f, dt, s.whale ? 70f : 160f); m.amp = 1f; m.freq = s.whale ? 3f : 9f; m.flop = 0; m.hopScale = 0; m.Tick(dt);
+                        if (s.actor != null && FishLook.Flat(s.actor.id)) { float hz2 = new Vector2(tg.x, tg.z).magnitude; tg.y = Mathf.Max(tg.y, -Mathf.Max(hz2, 0.2f) * 1.0f); }   // 鳐往下扎也不超过 45°
+                        if (s.baseSet) m.root.rotation = s.baseRot; m.Face(tg, 6f, dt, s.whale ? 70f : 160f); s.baseRot = m.root.rotation; s.baseSet = true; m.amp = 1f; m.freq = s.whale ? 3f : 9f; m.flop = 0; m.hopScale = 0; m.Tick(dt);
                     }
                     if (k >= 1) { s.gone = true; if (s.actor != null) s.actor.Destroy(); }
                     continue;
@@ -254,8 +258,10 @@ namespace AbyssAngler
                 else if (s.actor != null)
                 {
                     var m = s.actor; m.root.position = s.pos; float spd = s.vel.magnitude;
+                    if (s.baseSet) m.root.rotation = s.baseRot;   // 11-28：从“基础朝向”转（侧倾只是画的时候临时加上，不叠进下一帧 —— 原来每帧往上乘，鲸越滚越多 = 用户说的“托马斯回旋”）
                     if (spd > 0.02f) m.Face(new Vector3(s.vel.x, Mathf.Clamp(s.vel.y, -spd * 0.5f, spd * 0.5f), s.vel.z), s.whale ? 1.5f : 4f, dt, s.whale ? 30f : s.size > 0.9f ? 60f : (s.leaping ? 240f : 110f));
-                    if (s.whale) m.root.rotation *= Quaternion.AngleAxis(Mathf.Clamp(-m.turn * 22f, -14f, 14f), Vector3.forward);   // 11-28：不来回侧滚，只在转弯时轻轻侧倾
+                    s.baseRot = m.root.rotation; s.baseSet = true;
+                    if (s.whale) m.root.rotation = s.baseRot * Quaternion.AngleAxis(Mathf.Clamp(-m.turn * 22f, -14f, 14f), Vector3.forward);   // 只在转弯时轻轻侧倾（不累积）
                     m.amp = 0.75f + spd * 0.9f; m.freq = (s.whale ? 2f : 6f) + spd * (s.whale ? 2f : 10f); m.flop = 0; m.hopScale = 0; m.Tick(dt);
                 }
             }

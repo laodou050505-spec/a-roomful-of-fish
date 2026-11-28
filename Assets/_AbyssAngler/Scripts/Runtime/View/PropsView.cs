@@ -308,7 +308,7 @@ namespace AbyssAngler
                 if (fresh) { a = new FishActor(fi.id, transform, false, null, 1); a.SetSize(len); a.amp = 0.2f; a.freq = 3; a.flop = 0.25f; a.hopScale = 0.6f; a.planeMin = 0; a.planeMax = 0.3f; basketFish[fi.uid] = a; }
                 bool hv = fi.uid == hover;
                 var want = L.BasketFishPos(k, n) + Vector3.up * (hv ? 0.025f : 0);
-                var rot = Quaternion.Euler(0, L.BasketFishYaw(k, n) + 90, 0) * Quaternion.Euler(-12, 0, 0) * Quaternion.Euler(0, 0, 78);   // 侧躺、顺着篓壁弯（身子沿切向）、头微微翘起
+                var rot = Quaternion.Euler(0, L.BasketFishYaw(k, n) + 90, 0) * Quaternion.Euler(-12, 0, 0) * Quaternion.Euler(0, 0, FishLook.Flat(fi.id) ? 0 : 78);   // 侧躺（鳐平躺、背朝上）、顺着篓壁弯（身子沿切向）、头微微翘起
                 if (fresh) { a.root.position = want + Vector3.up * 0.12f; a.root.rotation = rot; }   // 新放进来的从上面落进去
                 a.root.position = AA.Damp(a.root.position, want, 6, dt); a.root.rotation = Quaternion.Slerp(a.root.rotation, rot, 1 - Mathf.Exp(-dt * 6));
                 a.flop = Mathf.MoveTowards(a.flop, hv ? 0.6f : 0.25f, dt * 2); a.Tick(dt);

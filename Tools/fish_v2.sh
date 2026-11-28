@@ -7,7 +7,8 @@ for n in "$@"; do d=ArtSource/ModelsP2/ab_fish_$n
   [ -f $d/sym.glb ] || $B -b -P Tools/p2_fish_sym.py -- $d/repaired.glb $d/sym.glb 2>&1 | grep -E "SYM|FAIL|Error" | sed "s/^/$n /"
   BELLY=; [ -f ArtSource/Refs/ab_fish_$n/belly.png ] && BELLY=belly=ArtSource/Refs/ab_fish_$n/belly.png   # 11-28 鳐：俯视参考图，肚皮那面用 belly.png（不然上下两面都画眼睛）
   $B -b -P Tools/p2_fish_project.py -- $d/sym.glb ArtSource/Refs/ab_fish_$n/image.png $d/proj.glb $d/final/albedo.png $BELLY 2>&1 | grep -E "PROJ|Error|line " | sed "s/^/$n /"
-  $B -b -P Tools/p2_lods.py -- $d/proj.glb $d/final 0 2>&1 | grep LODS | python3 -c "
+  SRC=$d/proj.glb; if [ -n "$RAY" ]; then $B -b -P Tools/ray_flat.py -- $d/proj.glb $d/proj_flat.glb 2>&1 | grep RAYROT | sed "s/^/$n /"; SRC=$d/proj_flat.glb; fi   # 鳐：转平（头朝前、背朝上）
+  $B -b -P Tools/p2_lods.py -- $SRC $d/final 0 2>&1 | grep LODS | python3 -c "
 import sys,json
 for l in sys.stdin: L=json.loads(l.strip()[5:]); print('$n', {k:(v['faces'],v['boundary'],v['nonmanifold']) for k,v in L['lods'].items()}, L['texture'])"
 done

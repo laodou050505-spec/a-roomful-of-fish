@@ -52,6 +52,9 @@ namespace AbyssAngler
             scroll.gameObject.SetActive(false);
         }
 
+        /// <summary>传说的演出还没收完（咬钩预警 / 氛围 / 名牌还在）—— 11-28 用户：最后一条是传说时，先演完传说，再开满堂祭</summary>
+        public bool Busy => warn > 0.01f || scrollK > 0.01f || (moodId != null && moodK > 0.02f) || G.rod.state == "landing" || (G.rod.state == "show" && G.rod.showUid == moodUid);
+
         public void OnEvent(GameEvent e)
         {
             switch (e.type)
