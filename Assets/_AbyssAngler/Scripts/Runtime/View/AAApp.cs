@@ -39,6 +39,9 @@ namespace AbyssAngler
             pico = Add<PicoHands>("PicoHands"); pico.cam = cam; pico.origin = origin; desk = Add<DeskSim>("DeskSim"); desk.cam = cam; desk.app = this; desk.body = new Vector3(0, game.L.headY, 0);
             ripples = FindFirstObjectByType<PondRipples>(); fx = Add<Fx>("Fx"); sfx = Add<Sfx>("Sfx"); pond = Add<PondView>("PondView"); rod = Add<RodView>("RodView"); show = Add<FishShowView>("FishShow"); props = Add<PropsView>("Props"); ui = Add<UIView>("UI"); cover = Add<CoverView>("CoverView"); sky = Add<SkyView>("SkyView"); hands = Add<HandsView>("Hands"); tutorial = Add<TutorialView>("Tutorial"); ambient = Add<AmbientView>("Ambient"); dawn = Add<DawnView>("Dawn"); teru = Add<TeruView>("TeruView"); catMenu = Add<CatMenuView>("CatMenu"); clock = Add<BoardClockView>("BoardClock"); gazeCue = Add<GazeCueView>("GazeCue"); legend = Add<LegendView>("Legend"); festival = Add<FestivalView>("Festival");
             fx.Init(this); sfx.Init(this); pond.Init(this); rod.Init(this); show.Init(this); props.Init(this); ui.Init(this); cover.Init(this); sky.Init(this); hands.Init(this); tutorial.Init(this); ambient.Init(this); dawn.Init(this); teru.Init(this); catMenu.Init(this); clock.Init(this); gazeCue.Init(this); legend.Init(this); festival.Init(this);
+#if UNITY_EDITOR
+            Add<DebugKeys>("DebugKeys").Init(this);   // 编辑器调试快捷键：1 雷鳗 / 2 月鲸 / 3 灯笼巨鮟 / 4 满堂祭（头显包里没有）
+#endif
             if (Headset) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0, 0, 0, 0); desk.enabled = false; }
             if (auto) bot = new Bot(game, "skilled", 3);
         }
