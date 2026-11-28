@@ -1,0 +1,59 @@
+// 摆尾（AA/Fish、AA/FishShadow 共用）：整条鱼的行波 —— 不是只有尾巴甩，从鳃盖后开始有 S 形，越往尾越大、有相位延迟；
+// 头部反向微摆（游起来有平衡感）；薄片（鳍，顶点色 R = 薄度）跟着水的扰动颤一下。蝠鲼（_SwimAxis 2）翼尖上下扇 + 尾巴轻摆。
+// 参数：_SwimAmp 摆幅系数（相对身长）、_SwimFreq 每秒周期数、_SwimPhase 累加相位（FishActor 每帧加 dt×freq，所以改频率不会跳）、
+//       _SwimAxis 0 = 身长沿 x 摆 z；1 = 身长沿 z 摆 x；2 = 蝠鲼、_SwimSpan 翼展
+#ifndef AA_SWIM
+#define AA_SWIM
+// 11-26 修正：材质里 _SwimCenter = 网格中心、_SwimDir = 指向鱼头（AAArt 按包围盒填）。原来直接拿 (z − 中心) × 方向 当“离头的距离”，
+//   结果后半身和尾巴的系数被截成 0、摆的反而是头（用户：尾巴不动、转弯僵）。现在统一用“从鱼头往尾巴量”的距离：0 头 → 1 尾。
+float aaFromHead(float along, float len) { return 0.5 * len - (along - _SwimCenter) * _SwimDir; }
+float aaAlong(float fromHead, float len) { return _SwimCenter + (0.5 * len - fromHead) * _SwimDir; }
+// 扑腾（离水的鱼活蹦乱跳）：脊柱真的弯 —— 鱼身沿一段圆弧卷过去（身长不变，头尾一起卷成 C 形，不是把顶点横着推），
+//   支点 _FlopPivot（0 头 → 1 尾；平时 0.38 ≈ 重心，捏着尾巴时 0.92，甩的是头）；_FlopBend ±1 ≈ 尾端卷 70°；
+//   _FlopTail 尾巴快速拍打（越靠尾越大，鳍片多颤一点）；_FlopHop 整条往上弹（单位 = 身长）。参数由 FishActor 的扑腾状态机每帧给。
+float3 aaFlop(float3 p, float thin)
+{
+    float len = max(_SwimLen, 1e-4);
+    float along = (_SwimAxis < 0.5) ? p.x : p.z; float lat0 = (_SwimAxis < 0.5) ? p.z : p.x;
+    // 弯曲平面绕脊柱转 _FlopPlane（0 = 左右甩；π/2 = 上下拱背）：侧身对着人时要偏竖直，从侧面才看得出在扑腾
+    float ca = cos(_FlopPlane), sa = sin(_FlopPlane); float lat = lat0 * ca + p.y * sa, perp = -lat0 * sa + p.y * ca;
+    float px = aaFromHead(along, len); float t0 = saturate(px / len);
+    float k = _FlopBend * 2.2 / len; float pv = _FlopPivot * len; float s = px - pv;
+    if (abs(k) > 1e-4)
+    {
+        float th = k * s; float sn = sin(th), cs = cos(th);
+        float pxn = pv + sn / k - lat * sn; lat = (1 - cs) / k + lat * cs; px = pxn;
+    }
+    float tip = pow(saturate(abs(t0 - _FlopPivot) / max(1 - _FlopPivot, _FlopPivot)), 2.2);   // 离支点越远甩得越大
+    lat += _FlopTail * len * (0.16 * tip + thin * 0.05);
+    along = aaAlong(px, len);
+    float latW = lat * ca - perp * sa; p.y = lat * sa + perp * ca;
+    if (_SwimAxis < 0.5) { p.x = along; p.z = latW; } else { p.z = along; p.x = latW; }
+    p.y += _FlopHop * len;
+    return p;
+}
+
+float3 aaSwim(float3 p, float thin)
+{
+    if (_SwimAxis < 1.5) p = aaFlop(p, thin);
+    else { p.y += _FlopHop * max(_SwimLen, 1e-4); }
+    float body = (_SwimAxis < 0.5) ? p.x : p.z; float len = max(_SwimLen, 1e-4); float px = aaFromHead(body, len);
+    float t = saturate(px / len); float ph = _AATime * _SwimFreq + _SwimPhase;
+    if (_SwimAxis > 1.5)
+    {
+        // 蝠鲼：翼尖上下扇（波从身体传到翼尖），尾巴左右轻摆
+        float w = saturate(abs(p.x) / max(_SwimSpan * 0.5, 1e-4)); float flap = sin(ph * 0.55 - w * 1.6 - t * 1.4);
+        p.y += (_SwimAmp * 2.6 + abs(_FlopTail) * 0.5) * _SwimSpan * flap * w * w;   // 离水时翼扇得更猛
+        p.x += _SwimAmp * 0.45 * len * sin(ph * 0.55 - t * 4.0) * pow(saturate(t * 1.8 - 0.8), 2);
+        p.x += thin * _SwimAmp * 0.12 * len * sin(ph * 1.7 - w * 6);       // 翼缘颤动
+        return p;
+    }
+    float grow = pow(t, 1.85);                                    // 头 0 → 尾 1
+    float wave = sin(ph - t * 5.4) * grow + 0.22 * sin(ph * 1.0 - t * 2.1) * (1 - t) * (1 - t);   // 主行波 + 头部反向微摆
+    float amp = _SwimAmp * len * wave;
+    amp += thin * _SwimAmp * len * 0.10 * sin(ph * 2.3 - t * 9.0);   // 鳍片颤动（薄的地方）
+    if (_SwimAxis < 0.5) p.z += amp; else p.x += amp;
+    p.y += _SwimAmp * len * 0.03 * sin(ph * 0.5 - t * 3.0) * grow;   // 起伏
+    return p;
+}
+#endif

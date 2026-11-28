@@ -1,0 +1,189 @@
+{
+ "ab_fish_copper": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_cat": {
+  "faces": 20000,
+  "bake": "nearest"
+ },
+ "ab_stone_a": {
+  "faces": 4000,
+  "bake": "nearest"
+ },
+ "ab_stone_b": {
+  "faces": 4000,
+  "bake": "nearest"
+ },
+ "ab_basket": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_baitbox": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_scale": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_coinjar": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_board": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_crate": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_toro": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_lamp": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_spool": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_jar_shrimp": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_jar_glow": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_jar_sweet": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_jar_thunder": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_jar_moon": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_globe": {
+  "faces": 12000,
+  "bake": "nearest"
+ },
+ "ab_fish_bellcarp": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_candy": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_willow": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_kiteray": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_raindrop": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_dawnstar": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_fantail": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_mistveil": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_amber": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_glowmack": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_sunpuff": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_starcod": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_glasswing": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_wick": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_storm": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_nightray": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_galaxy": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_oldbell": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_coralcrown": {
+  "faces": 12000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_thundereel": {
+  "faces": 20000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_moonwhale": {
+  "faces": 20000,
+  "bake": "none",
+  "src": "white.glb"
+ },
+ "ab_fish_lantern": {
+  "faces": 20000,
+  "bake": "none",
+  "src": "white.glb"
+ }
+}

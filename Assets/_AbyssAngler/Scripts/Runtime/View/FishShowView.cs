@@ -1,0 +1,150 @@
+// 出水展示（本游戏的重点）+ 手里拿着的鱼 + 房间里游的鱼。移植自原型 fishShowView.js。
+//   普通鱼：从浮漂处破水 → 慢放往上飞 → 停在眼前慢慢转身、身上滴水
+//   传说：竖着、头朝上从池子远端拱出来（竖着比池口窄）→ 慢慢放平落到展示位置；水面以下那段画成鱼影（只在池口里）
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace AbyssAngler
+{
+    public class FishShowView : MonoBehaviour
+    {
+        /// <summary>自检：房间里在游的鱼，朝向和速度的最大夹角（度）/ 最大扑腾强度 / 最大转弯弯曲</summary>
+        public string RoomDebug()
+        {
+            float wa = 0, wf = 0, wt = 0; int n = 0;
+            foreach (var uid in G.room) { if (!G.fishes.TryGetValue(uid, out var fi) || !actors.TryGetValue(uid, out var m)) continue; var v = fi.swim.vel; if (v.magnitude < 0.03f) continue; n++; wa = Mathf.Max(wa, Vector3.Angle(m.root.forward, v)); wf = Mathf.Max(wf, m.flop); wt = Mathf.Max(wt, Mathf.Abs(m.turn)); }
+            return $"在游 {n} 条 朝向-速度最大夹角 {wa:F1}° 扑腾 {wf:F2} 转弯弯曲 {wt:F2}";
+        }
+
+        AAApp app; Game G => app.game; Interaction It => app.interaction;
+        readonly Dictionary<int, FishActor> actors = new(); readonly Dictionary<int, FishActor> twins = new(); readonly Dictionary<int, float> showT = new(), wetT = new();
+        class Landing { public int uid; public float t; public Vector3 from; public bool legend; }
+        Vector3? mouth; public Vector3? Mouth => mouth;   // 出水时鱼嘴的位置（鱼线拴在这里）
+        Landing landing;
+        readonly Light[] glows = new Light[4];
+        Transform root;
+
+        public void Init(AAApp a)
+        {
+            app = a; root = AA.Node(transform, "FishActors");
+            for (int i = 0; i < glows.Length; i++) { var l = AA.Node(root, "FishGlow").gameObject.AddComponent<Light>(); l.type = LightType.Point; l.range = 1.6f; l.intensity = 0; l.shadows = LightShadows.None; glows[i] = l; }
+        }
+        FishActor For(FishInstance fi) { if (!actors.TryGetValue(fi.uid, out var a)) { a = new FishActor(fi.id, root, false); actors[fi.uid] = a; showT[fi.uid] = 0; } return a; }
+        /// 出水后 14 秒里慢慢干（展示、拿在手里、放进房间都算）
+        void Dry(int uid, FishActor m, float dt) { if (!wetT.TryGetValue(uid, out var t)) return; t -= dt; if (t <= 0) { wetT.Remove(uid); m.Wet(0); } else { wetT[uid] = t; m.Wet(Mathf.SmoothStep(0, 1, t / 14f)); } }
+        FishActor TwinFor(FishInstance fi) { if (!twins.TryGetValue(fi.uid, out var a)) { a = new FishActor(fi.id, root, true, FishLook.Glow(fi.id), 1); twins[fi.uid] = a; } return a; }
+        void Twin(FishInstance fi, FishActor m, bool on)
+        {
+            if (on)
+            {
+                var t = TwinFor(fi); t.Show(true); t.root.SetPositionAndRotation(m.root.position, m.root.rotation); t.root.localScale = m.root.localScale; t.amp = m.amp; t.freq = m.freq; t.Tick(0.016f);
+                float wy = AALayout.PondC.y; m.Clip(wy, 1); t.Clip(wy, -1);
+            }
+            else { m.Clip(0, 0); if (twins.TryGetValue(fi.uid, out var t)) { t.Destroy(); twins.Remove(fi.uid); } }
+        }
+
+        public void OnEvent(GameEvent ev)
+        {
+            if (ev.type != "landing") return;
+            int uid = (int)ev.data["uid"]; bool legend = (bool)ev.data["legend"];
+            var from = app.pond.lineEntry ?? new Vector3(G.L.holeC.x, AALayout.PondC.y, G.L.holeC.z - 0.3f);
+            landing = new Landing { uid = uid, from = from, legend = legend }; wetT[uid] = 14;
+            For(G.fishes[uid]).root.position = from;
+            app.fx.Splash(from, legend ? 2.2f : 1); app.ripples.Add(from, legend ? 2 : 1.2f);
+        }
+
+        public void Tick(float dt)
+        {
+            var alive = new HashSet<int>(); var R = G.rod; var L = G.L;
+            mouth = null;
+            if (R.showUid.HasValue && G.fishes.TryGetValue(R.showUid.Value, out var sf))
+            {
+                var f = Defs.FISH_BY_ID[sf.id]; var m = For(sf); alive.Add(sf.uid); float size = FishLook.ShowSize(f, sf.len); m.SetSize(size);
+                var target = G.ShowPos();
+                if (R.state == "landing" && landing != null && landing.uid == sf.uid)
+                {
+                    if (f.legend)
+                    {
+                        // 传说破水 3.6 s：竖着拱出来 → 放平落到展示位置
+                        landing.t += dt; float k1 = AA.Ease(landing.t / 2.2f), k2 = AA.Ease((landing.t - 2f) / 1.6f);
+                        float z0 = L.holeC.z + L.holeR * 0.45f, yUp = Mathf.Lerp(-size * 0.55f, size * 0.5f + 0.2f, k1);
+                        m.root.position = new Vector3(target.x, Mathf.Lerp(yUp, target.y, k2), Mathf.Lerp(z0, target.z, k2));
+                        m.root.rotation = Quaternion.Euler(Mathf.Lerp(-90, 0, k2), 90, 0);
+                        m.amp = 0.7f; m.freq = 3; m.flop = 0.5f; m.flopPivot = 0.38f; m.hopScale = 0; Twin(sf, m, true);
+                        if (landing.t < 2.2f && Random.value < dt * 60) app.fx.Drop(new Vector3(target.x + Random.Range(-.25f, .25f), AALayout.PondC.y + Random.value * 0.4f, z0 + Random.Range(-.2f, .2f)), size);
+                    }
+                    else
+                    {
+                        // 11-27 用户：出水要有“鱼头被饵拖出水面”的感觉 ——
+                        //   0 ~ 0.45 s 破水：嘴叼着线，头先从入水点被拽出水面（水面以下不画），身子还在水里扭；
+                        //   0.45 s 起被线拽着划一道弧飞到面前：头朝着前进方向（被拉着走）、身子吊在嘴后面甩（支点在头），一路滴水；快到面前时转成侧身。
+                        landing.t += dt; float wy = AALayout.PondC.y;
+                        if (landing.t < 0.45f)
+                        {
+                            float a = AA.Ease(landing.t / 0.45f);
+                            var p = landing.from + Vector3.up * Mathf.Lerp(-size * 0.55f, size * 0.22f, a);
+                            var pull = app.rod.Tip - p; pull.y = Mathf.Max(pull.y, pull.magnitude * 0.9f);   // 被往上（往竿梢那边）拽
+                            m.root.position = p; m.root.rotation = Quaternion.LookRotation(pull.normalized, Vector3.up);
+                            m.Clip(wy, 1); m.amp = 1.4f; m.freq = 16; m.flop = 1; m.flopPivot = 0.12f; m.hopScale = 0; m.planeMin = 0; m.planeMax = 0.4f; Twin(sf, m, true);
+                            if (Random.value < dt * 30) app.fx.Drop(landing.from + Random.insideUnitSphere * size * 0.2f + Vector3.up * size * 0.15f, size);
+                            if (Random.value < dt * 6) app.ripples.Add(landing.from, 0.6f);
+                        }
+                        else
+                        {
+                            float k = AA.Ease(Mathf.Clamp01((landing.t - 0.45f) / 0.8f)), k2 = Mathf.Min(1, k + 0.02f);
+                            var a0 = landing.from + Vector3.up * size * 0.22f; var mid = Vector3.Lerp(a0, target, 0.45f) + Vector3.up * 0.28f;
+                            Vector3 Arc(float s) => Vector3.Lerp(Vector3.Lerp(a0, mid, s), Vector3.Lerp(mid, target, s), s);
+                            var p = Arc(k); var head = Arc(k2) - p; if (head.sqrMagnitude < 1e-8f) head = Vector3.forward;
+                            head = Vector3.Slerp(head.normalized, Quaternion.Euler(0, 90, 0) * Vector3.forward, k * k);   // 快到面前时转成侧身
+                            m.root.position = p; m.root.rotation = Quaternion.LookRotation(head, Vector3.up);
+                            m.Clip(0, 0); m.amp = 1.2f; m.freq = 14; m.flop = Mathf.Lerp(1, 0.8f, k); m.flopPivot = Mathf.Lerp(0.12f, 0.38f, k); m.hopScale = 0; m.planeMin = 0; m.planeMax = 0.8f; Twin(sf, m, true);   // 吊在嘴上甩尾，越到面前越像正常扑腾
+                            if (Random.value < dt * 40) app.fx.Drop(p, size);
+                        }
+                        mouth = m.root.position + m.root.forward * size * 0.48f;
+                    }
+                }
+                else
+                {
+                    // 停在眼前：侧身对着玩家，左右慢慢转，两面都看得到
+                    Twin(sf, m, false); showT[sf.uid] += dt; float t = showT[sf.uid];
+                    m.root.position = AA.Damp(m.root.position, target + new Vector3(0, Mathf.Sin(t * 1.5f) * 0.012f, 0), 4, dt);
+                    m.root.rotation = Quaternion.Slerp(m.root.rotation, Quaternion.Euler(0, 90 + Mathf.Sin(t * 0.4f) * 34, 0), 1 - Mathf.Exp(-dt * 4)); m.amp = 0.85f; m.freq = 6.5f;
+                    m.flop = t < 4 ? Mathf.Lerp(1, 0.6f, t / 4) : 0.22f; m.flopPivot = 0.38f; m.hopScale = 0.6f; m.planeMin = 0.75f; m.planeMax = 1.35f;   // 刚钓上来猛扑，慢慢变成隔一会儿扑腾一下（一直是活的）
+                    if (m.Kicked) { app.fx.Drop(m.root.position + new Vector3(Random.Range(-.3f, .3f) * size, 0, 0), size); app.sfx.Play("flop", m.root.position, 0.75f, Random.Range(0.85f, 1.2f)); }
+                    if (t < 6 && Random.value < dt * 6) app.fx.Drop(m.root.position + new Vector3(Random.Range(-.3f, .3f) * size, -size * 0.1f, 0), size);
+                }
+                Dry(sf.uid, m, dt); m.Tick(dt);
+            }
+            // 手里拿着的鱼：捏着尾巴，身子往外垂、扭动
+            foreach (var h in It.hands)
+            {
+                if (h.state != "fish" || h.data == null || !G.fishes.TryGetValue(h.data.uid, out var fi)) continue;
+                var f = Defs.FISH_BY_ID[fi.id]; var m = For(fi); alive.Add(fi.uid); Twin(fi, m, false);
+                float size = f.legend ? FishLook.RoomSize(f, fi.len) : FishLook.ShowSize(f, fi.len); m.SetSize(size);
+                var side = h.side == "left" ? 1f : -1f;   // 头朝身体中间前方垂下，不挡视线
+                var rot = Quaternion.Euler(72, side * 25, 0); m.root.rotation = Quaternion.Slerp(m.root.rotation, rot, 1 - Mathf.Exp(-dt * 10));
+                m.root.position = h.pos + m.root.forward * (size * 0.46f); m.amp = 0.8f; m.freq = 9; m.flop = 0.9f; m.flopPivot = 0.92f; m.hopScale = 0.25f; m.planeMin = 0.6f; m.planeMax = 1.3f;   // 捏着尾巴：支点在尾巴上，甩的是头
+                if (m.Kicked) app.sfx.Play("flop", m.root.position, 0.75f, Random.Range(0.85f, 1.2f));
+                Dry(fi.uid, m, dt); m.Tick(dt);
+            }
+            // 房间里的鱼
+            int li = 0; float night = app.Night;
+            foreach (var uid in G.room)
+            {
+                if (!G.fishes.TryGetValue(uid, out var fi)) continue;
+                var f = Defs.FISH_BY_ID[fi.id]; var s = fi.swim; var m = For(fi); alive.Add(uid); Twin(fi, m, false);
+                m.SetSize(f.legend ? Mathf.Lerp(FishLook.ShowSize(f, fi.len), FishLook.RoomSize(f, fi.len), AA.Ease(s.grow)) : FishLook.RoomSize(f, fi.len) * Mathf.Min(1, 0.6f + s.grow * 0.4f));
+                m.root.position = s.pos; float sp = new Vector2(s.vel.x, s.vel.z).magnitude;
+                if (sp > 0.01f) { var d = new Vector3(s.vel.x, Mathf.Clamp(s.vel.y, -sp * 0.4f, sp * 0.4f), s.vel.z); m.Face(d, 4f, dt); }   // 逻辑里已经是顺滑的弧线，这里跟得紧一点（不会横着滑）
+                // 11-27 用户：空中的鱼别夸张扭、抬头别变形 → 进房间后扑腾慢慢停下（从手里放出来时还带着“捏尾巴甩头”的设置），只留左右摆尾
+                m.flop = Mathf.MoveTowards(m.flop, 0, dt * 1.2f); m.flopPivot = Mathf.MoveTowards(m.flopPivot, 0.38f, dt); m.planeMin = m.planeMax = 0; m.hopScale = 0;
+                m.amp = 0.75f + sp * 1.0f; m.freq = 6f + sp * 12f; Dry(uid, m, dt); m.Tick(dt);
+                var gc = FishLook.Glow(fi.id);
+                if (gc.HasValue && li < glows.Length) { var l = glows[li++]; l.transform.position = s.pos; l.color = gc.Value; l.intensity = 0.08f + 0.55f * night; }
+            }
+            for (; li < glows.Length; li++) glows[li].intensity = 0;
+            foreach (var uid in actors.Keys.ToList()) if (!alive.Contains(uid)) { if (twins.TryGetValue(uid, out var t)) { t.Destroy(); twins.Remove(uid); } actors[uid].Destroy(); actors.Remove(uid); }
+        }
+    }
+}

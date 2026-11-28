@@ -1,0 +1,1158 @@
+// 对应原型 game.js：《钓渊》玩法（纯逻辑，不依赖 three）
+// 大流程 phase：title → intro → play → dayEnd → play …
+// 钓鱼 rod.state：empty / sinking / stopped / reeling / bite / fight / landing / show
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using static AbyssAngler.Defs;
+
+namespace AbyssAngler
+{
+    /// <summary>存档接口</summary>
+    public interface IStorage
+    {
+        object Get(string key);
+        void Set(string key, object value);
+    }
+
+    /// <summary>游戏事件</summary>
+    public class GameEvent
+    {
+        public string type;
+        public Dictionary<string, object> data = new();
+    }
+
+    public class FishInstance
+    {
+        public int uid;
+        public string id;
+        public float len;
+        public float sizeK;
+        public int stars;
+        public string where;  // show / hand / basket / room
+        public string from;
+        public bool isNew;
+        public int day;
+        public SwimState swim;
+    }
+
+    public class SwimState
+    {
+        public Vector3 pos;
+        public Vector3 vel;
+        public Vector3? target;
+        public float retarget;
+        public float size;
+        public float speed;
+        public float slow;
+        public float grow;
+    }
+
+    public class DexEntry
+    {
+        public int count;
+        public float maxLen;
+        public List<string> conds = new();
+    }
+
+    public class Order
+    {
+        public int id;
+        public string kind;    // species / minLen / glow / count / stars
+        public string fish;    // kind==species
+        public float cm;       // kind==minLen
+        public string layer;   // kind==count
+        public int need, got;
+        public int stars;      // kind==stars
+        public int reward;
+        public string item;    // 完成奖励的饵
+        public bool done;
+        public bool main;
+        public HowTo how;
+    }
+
+    public class HowTo
+    {
+        public string time;    // null=不限
+        public string weather;
+        public string layer;
+        public string bait;
+        public float needLen;
+        public bool lamp;
+    }
+
+    public class Visitor
+    {
+        public FishDef fish;
+        public float sizeK;
+        public string phase;   // approach / nibble / bite
+        public float t;
+        public int nibbles;
+        public bool returned;
+        public bool tut;       // 教学的第一条鱼
+    }
+
+    public class RodState
+    {
+        public string state = "empty";
+        public string bait;
+        public float depth;
+        public float target;
+        public Vector3? at;
+        public Visitor visitor;
+        public Fight fight;
+        public float t;
+        public float lastRoll;
+        public float reelFrom;
+        public int? showUid;
+        public float hookPull;
+        public bool limited;
+    }
+
+    public class DayStats
+    {
+        public float income;
+        public int orders;
+        public List<string> newSpecies = new();
+        public int caught;
+    }
+
+    public class TotalStats
+    {
+        public float coins;
+        public int caught;
+        public int orders;
+        public int broke;
+        public int missed;
+    }
+
+    public class Game
+    {
+        // ── 状态 ──
+        public int seed;
+        public IStorage storage;
+        public Layout L;
+        public Rng rng;
+
+        public string phase;   // title / intro / play / dayEnd
+        public float phaseT;
+        public float time;
+        public int day;
+        public float dayT;
+        public string weather;
+        public float coins;
+
+        public Dictionary<string, int> baitInv;   // "dough" → 数量（-1 表示 Infinity）
+        public int invLen, invStr;
+        public bool invLamp, invFloat;
+
+        public List<int> basket = new();
+        public List<int> room = new();
+        public Dictionary<int, FishInstance> fishes = new();
+        public Dictionary<string, DexEntry> dex = new();
+        public HashSet<string> legends = new();
+        public List<Order> orders = new();
+        public RodState rod = new();
+        public float envelop;
+        public Vector3 head;
+        public DayStats dayStats;
+        public TotalStats total = new();
+        public Order lastBuy_order;  // 不用（商店 undo 另存）
+        public UndoBuy lastBuy;
+        public float flash;
+        public float nextThunder;
+        public int? lastThunder;
+        public bool won, finalShown;
+        public List<GameEvent> events = new();
+        public HashSet<string> hints = new();
+        // 第一天玩中学（步骤由 Tutorial.cs 推进）：从封面开新游戏才有；"done" = 没有教学
+        public string tut = "done";
+        public bool InTut => tut != "done";
+        public void FinishTutorial() { tut = "done"; hints.Add("tut"); Emit("tutDone"); }   // 之后的功能介绍由 Tutorial.TickIntro 一个个来
+        public int bookPage;
+
+        static int UID = 1;
+
+        public class UndoBuy { public string item; public int price; public float t; public Action undo; }
+
+        public Game(int seed = 1, IStorage storage = null, Layout layout = null)
+        {
+            this.seed = seed; this.storage = storage;
+            L = layout ?? LayoutFactory.Make();
+            Reset();
+        }
+
+        public void Reset()
+        {
+            rng = new Rng(seed);
+            phase = "title"; phaseT = 0f; time = 0f;
+            day = 1; dayT = 0f; weather = "sun";
+            coins = 20f;
+            baitInv = new Dictionary<string, int>
+            {
+                {"dough",-1},{"shrimp",5},{"glow",0},{"sweet",0},{"thunder",0},{"moon",0}
+            };
+            invLen = 0; invStr = 0; invLamp = false; invFloat = false;
+            basket.Clear(); room.Clear(); fishes.Clear();
+            dex = new(); legends = new(); orders = new();
+            rod = new RodState();
+            envelop = 0f;
+            head = new Vector3(0, L.headY, 0);
+            dayStats = NewDayStats();
+            total = new TotalStats();
+            lastBuy = null;
+            flash = 0f; nextThunder = 0f; lastThunder = null; nextWeather = null; wished = false; dawnWait = false;
+            won = false; finalShown = false;
+            events = new(); hints = new(); bookPage = 0; tut = "done";
+        }
+
+        DayStats NewDayStats() => new DayStats();
+
+        // ─────── 事件 ───────
+        public void Emit(string type, Dictionary<string, object> extra = null)
+        {
+            var e = new GameEvent { type=type };
+            if (extra != null) foreach (var kv in extra) e.data[kv.Key] = kv.Value;
+            events.Add(e);
+        }
+        List<GameEvent> drained = new();
+        /// <summary>取走这一帧的事件（两个列表轮流用，不每帧 new）。处理事件时新发的事件进另一个列表，下一帧再处理</summary>
+        public List<GameEvent> DrainEvents() { (drained, events) = (events, drained); events.Clear(); return drained; }
+
+        // ─────── 查询 ───────
+        public int TimeIdx => Mathf.Min(3, (int)(dayT / TIME_LEN));
+        public string TimeName => TIMES[TimeIdx];
+        public float Clock => dayT / TIME_LEN;
+        public float LineLen => LINE_LEN[invLen];
+        public float LineStr => LINE_STR[invStr];
+        public bool ClockRunning => phase == "play" && !InTut && System.Array.IndexOf(new string[]{"fight","landing","show"}, rod.state) < 0;   // 教学时天不走
+
+        public Vector3 ShowPos()
+        {
+            if (rod.showUid.HasValue)
+            {
+                var fi = fishes[rod.showUid.Value];
+                if (FISH_BY_ID[fi.id].legend) return L.legendShow;
+            }
+            return L.show;
+        }
+        public float ShowHalf(FishInstance fi) => ShowSize(FISH_BY_ID[fi.id], fi.len) * 0.5f;
+        public string LayerOf(float d) => d < 10 ? "shallow" : d < 30 ? "mid" : d < 60 ? "deep" : "abyss";
+
+        // ─────── 大流程 ───────
+        public void Begin(bool cont = false)
+        {
+            if (phase != "title") return;
+            if (cont) Load(); else tut = "bait";
+            phase = "intro"; phaseT = 0f;
+            Emit("intro");
+        }
+
+        // 11-27 用户：天气要能提前知道 / 能改（有的鱼只在特定天气出现）→ 天亮结算时就定好明天的天气（挂轴上写“明日天气”），
+        // 白天可以捏屋檐下的晴天娃娃求明天的天气（一天一次）
+        public string nextWeather; public bool wished;
+        public string RollWeather(int d)
+        {
+            if (d <= 2) return rng.Pick(new[]{"sun","sun","rain","fog"});
+            if (d - (lastThunder ?? 0) >= THUNDER_EVERY) return "thunder";
+            return rng.Pick(WEATHERS);
+        }
+        /// <summary>晴天娃娃：求明天的天气（明天就照这个来）</summary>
+        public bool WishWeather(string w)
+        {
+            if (phase != "play" || System.Array.IndexOf(WEATHERS, w) < 0) return false;   // 一天里可以改好几次（捏一下换一种）
+            nextWeather = w; wished = true; Used("teru"); Emit("wish", new(){{"weather",w}}); return true;
+        }
+        /// <summary>明天的天气（白天就看得到：不求的话按规律掷，掷过就定了）</summary>
+        /// <summary>捏一下晴天娃娃：明天的天气换成下一种（晴 → 雨 → 雾 → 雷雨 → 晴）</summary>
+        public string WishNext() { var cur = Forecast(); int i = System.Array.IndexOf(WEATHER_CYCLE, cur); var w = WEATHER_CYCLE[(i + 1) % WEATHER_CYCLE.Length]; return WishWeather(w) ? w : cur; }
+        static readonly string[] WEATHER_CYCLE = { "sun", "rain", "fog", "thunder" };
+        public string Forecast() { if (nextWeather == null) nextWeather = RollWeather(day + 1); return nextWeather; }
+
+        /// <summary>回到封面：先存档，再清空回到封面（封面上“继续游戏”读回来）</summary>
+        public void ToTitle()
+        {
+            if (phase is not ("play" or "dayEnd")) return;
+            Save(); Reset(); Emit("toTitle");
+        }
+
+        /// <summary>玩家用过这个功能了（教完以后的“介绍”就不再提它）：clock / teru / room / book / cat / orders</summary>
+        public void Used(string k) { hints.Add("used:" + k); }
+        public bool WasUsed(string k) => hints.Contains("used:" + k);
+
+        /// <summary>捏告示板上的钟：拨到下一个时段的开头（晨 → 午 → 黄昏 → 夜 → 天亮）。教学中 / 等天亮时不能拨。</summary>
+        public bool SkipTime()
+        {
+            if (phase != "play" || InTut || dawnWait) return false;
+            float q = TIME_LEN, next = (Mathf.Floor(dayT / q + 1e-4f) + 1) * q;
+            dayT = Mathf.Min(next, 4 * q - 0.001f); Used("clock"); Emit("skip", new(){{"time", TimeName}}); return true;
+        }
+
+        public void StartDay()
+        {
+            phase = "play"; dayT = 0f;
+            weather = nextWeather ?? RollWeather(day); nextWeather = null; wished = false;
+            if (weather == "thunder") lastThunder = day;
+            dayStats = NewDayStats();
+            MakeOrders();
+            nextThunder = 6f + rng.Range(0f, 6f);
+            Emit("day", new(){{"day",day},{"weather",weather}});
+        }
+
+        /// <summary>天亮了，在等手头这竿收完（UI 显示“天快亮了”，不再让抛竿）</summary>
+        public bool dawnWait; float dawnT, dawnReelT; public const float DawnLead = 2.4f;
+        /// <summary>手里拿着东西（表现层每帧写；逻辑测试里没有手 → false）</summary>
+        public bool Busy;
+        public float DawnK => dawnWait ? Mathf.Clamp01(dawnT / DawnLead) : 0;
+
+        public void EndDay()
+        {
+            phase = "dayEnd"; phaseT = 0f; dawnWait = false; Forecast();
+            bool final = won && !finalShown;
+            if (final) finalShown = true;
+            Emit("dayEnd", new(){{"day",day},{"stats",dayStats},{"final",final},{"rating",final?Rating():null}});
+            Save();
+        }
+
+        // ─────── 存档 ───────
+        // 快照只用 字典 / 列表 / 数字 / 字符串 / 布尔（能直接写成 JSON 再读回来），每天天亮自动存
+        public void Save()
+        {
+            if (storage == null) return;
+            try
+            {
+                var snap = Snapshot();
+                storage.Set("aa.save", snap);
+            }
+            catch { /* 存不了就算了 */ }
+        }
+
+        public bool HasSave() => storage != null && storage.Get("aa.save") != null;
+
+        public Dictionary<string, object> Snapshot()
+        {
+            var fishList = new List<Dictionary<string, object>>();
+            foreach (var fi in fishes.Values)
+            {
+                if (fi.where != "basket" && fi.where != "room") continue;
+                var fd = new Dictionary<string, object>
+                {
+                    {"uid",fi.uid},{"id",fi.id},{"len",fi.len},{"sizeK",fi.sizeK},
+                    {"stars",fi.stars},{"where",fi.where},{"isNew",fi.isNew},{"day",fi.day},
+                    {"swim", fi.swim != null ? new Dictionary<string,object>{{"pos",new[]{fi.swim.pos.x,fi.swim.pos.y,fi.swim.pos.z}}} : null}
+                };
+                fishList.Add(fd);
+            }
+            var baitSnap = new Dictionary<string, object>();
+            foreach (var kv in baitInv) baitSnap[kv.Key] = kv.Value;
+            return new Dictionary<string, object>
+            {
+                {"v",1},{"day",day},{"coins",coins},
+                {"inv", new Dictionary<string,object>{{"baits",baitSnap},{"len",invLen},{"str",invStr},{"lamp",invLamp},{"float_",invFloat}}},
+                {"dex",dex.ToDictionary(kv => kv.Key, kv => (object)new Dictionary<string,object>{{"count",kv.Value.count},{"maxLen",kv.Value.maxLen},{"conds",kv.Value.conds.ToList()}})},
+                {"legends",legends.ToList()},{"fish",fishList},
+                {"envelop",envelop},{"total",new Dictionary<string,object>{{"coins",total.coins},{"caught",total.caught},{"orders",total.orders},{"broke",total.broke},{"missed",total.missed}}},{"won",won},{"finalShown",finalShown},
+                {"lastThunder",lastThunder??0},{"hints",hints.ToList()},{"nextWeather",nextWeather??""},{"wished",wished}
+            };
+        }
+
+        static int I(object o) => Convert.ToInt32(o); static float F(object o) => Convert.ToSingle(o, System.Globalization.CultureInfo.InvariantCulture);
+        static Dictionary<string, object> D(object o) => o as Dictionary<string, object>;
+        static IEnumerable<object> Ls(object o) => o is System.Collections.IEnumerable e && o is not string ? e.Cast<object>() : Enumerable.Empty<object>();
+
+        /// <summary>读档：恢复到存档那天之后的早上（内存对象、JSON 读回来的字典都认）</summary>
+        public bool Load()
+        {
+            var s = storage == null ? null : D(storage.Get("aa.save"));
+            if (s == null || !s.TryGetValue("v", out var ver) || I(ver) != 1) return false;
+            day = I(s["day"]); coins = F(s["coins"]); envelop = F(s["envelop"]); won = Convert.ToBoolean(s["won"]); finalShown = Convert.ToBoolean(s["finalShown"]);
+            int lt = I(s["lastThunder"]); lastThunder = lt > 0 ? lt : (int?)null;
+            nextWeather = s.TryGetValue("nextWeather", out var nw) && nw is string nws && nws != "" ? nws : null; wished = s.TryGetValue("wished", out var ws) && Convert.ToBoolean(ws);
+            var inv = D(s["inv"]); invLen = I(inv["len"]); invStr = I(inv["str"]); invLamp = Convert.ToBoolean(inv["lamp"]); invFloat = Convert.ToBoolean(inv["float_"]);
+            foreach (var kv in D(inv["baits"])) baitInv[kv.Key] = I(kv.Value);
+            dex = new(); foreach (var kv in D(s["dex"])) { var d = D(kv.Value); dex[kv.Key] = new DexEntry { count = I(d["count"]), maxLen = F(d["maxLen"]), conds = Ls(d["conds"]).Select(x => x.ToString()).ToList() }; }
+            legends = new HashSet<string>(Ls(s["legends"]).Select(x => x.ToString())); hints = new HashSet<string>(Ls(s["hints"]).Select(x => x.ToString()));
+            var t = D(s["total"]); total = new TotalStats { coins = F(t["coins"]), caught = I(t["caught"]), orders = I(t["orders"]), broke = I(t["broke"]), missed = I(t["missed"]) };
+            tut = hints.Contains("tut") || total.caught > 0 || day > 1 ? "done" : "bait";   // 老存档钓过鱼就不再教
+            fishes = new(); basket = new(); room = new();
+            foreach (var o in Ls(s["fish"]))
+            {
+                var fd = D(o);
+                var fi = new FishInstance { uid = I(fd["uid"]), id = (string)fd["id"], len = F(fd["len"]), sizeK = F(fd["sizeK"]), stars = I(fd["stars"]), where = (string)fd["where"], isNew = Convert.ToBoolean(fd["isNew"]), day = I(fd["day"]) };
+                fishes[fi.uid] = fi; if (UID <= fi.uid) UID = fi.uid + 1;
+                if (fi.where == "basket") { basket.Add(fi.uid); continue; }
+                room.Add(fi.uid); var pos = L.show; var sw = fd.TryGetValue("swim", out var so) ? D(so) : null;
+                if (sw != null) { var pa = Ls(sw["pos"]).Select(F).ToArray(); if (pa.Length == 3) pos = new Vector3(pa[0], pa[1], pa[2]); }
+                fi.swim = NewSwimmer(fi, pos); fi.swim.grow = 1f;
+            }
+            day += 1; return true;
+        }
+
+        public void NextDay()
+        {
+            if (phase != "dayEnd") return;
+            day += 1; StartDay();
+        }
+
+        public Dictionary<string, object> Rating()
+        {
+            int species = dex.Count, lg = legends.Count;
+            int score = lg * 6 + species;
+            string title = lg >= 3 ? "渊主" : score >= 24 ? "深海老手" : score >= 14 ? "熟练钓手" : "初来乍到";
+            return new(){{"species",species},{"legends",lg},{"coins",total.coins},{"title",title}};
+        }
+
+        // ─────── 订单 ───────
+        HowTo HowToFish(FishDef f)
+        {
+            string bait = f.baits.OrderByDescending(kv => kv.Value).First().Key;
+            float needLen = LINE_LEN.FirstOrDefault(l => l > f.d[0] + 1);
+            if (needLen == 0f) needLen = 120f;
+            return new HowTo { time = f.times.Length > 0 ? f.times[0] : null, weather = f.weather.Length > 0 ? f.weather[0] : null, layer = f.layer, bait = bait, needLen = needLen, lamp = f.needLamp };
+        }
+
+        FishDef PickMainTask()
+        {
+            int sp = dex.Count; string w = weather;
+            if (sp >= 8)
+            {
+                if (!legends.Contains("thundereel") && w == "thunder") return FISH_BY_ID["thundereel"];
+                if (!legends.Contains("moonwhale") && (w == "sun" || w == "fog") && invLen >= 3) return FISH_BY_ID["moonwhale"];
+                if (!legends.Contains("lantern") && invLen >= 3) return FISH_BY_ID["lantern"];
+            }
+            bool today(FishDef f) => f.weather.Length == 0 || System.Array.IndexOf(f.weather, w) >= 0;
+            var fresh = FISH.Where(f => !f.legend && !dex.ContainsKey(f.id) && today(f)).ToList();
+            var reachable = fresh.Where(f => f.d[0] < LineLen).OrderBy(f => f.rarity).ThenBy(f => f.d[0]).ToList();
+            if (reachable.Count > 0) return reachable[(int)(rng.Next() * Mathf.Min(3, reachable.Count))];
+            var next = fresh.OrderBy(f => f.d[0]).FirstOrDefault();
+            if (next != null) return next;
+            var any = FISH.Where(f => !f.legend && today(f) && f.d[0] < LineLen).ToList();
+            return any.Count > 0 ? rng.Pick(any.ToArray()) : FISH_BY_ID["bellcarp"];
+        }
+
+        public void MakeOrders()
+        {
+            float reach = LineLen;
+            var list = new List<Order>();
+
+            // 第一张：今日委托
+            var tf = PickMainTask();
+            var how = HowToFish(tf);
+            var main = new Order
+            {
+                kind="species", fish=tf.id, main=true, how=how,
+                reward = tf.legend ? 300 : Mathf.RoundToInt(tf.price * 3f + 20f),
+                item = how.bait == "dough" ? "shrimp" : how.bait,
+                done=false, id=UID++
+            };
+            list.Add(main);
+            if (how.bait != "dough")
+            {
+                int n = BAITS[how.bait].pack;
+                InvBait(how.bait, n);
+                Emit("gift", new(){{"bait",how.bait},{"n",n}});
+            }
+
+            var pool = FISH.Where(f => !f.legend && f.d[0] < reach).ToArray();
+            var kinds = new[]{"species","minLen","glow","count","stars"};
+            var used = new HashSet<string>();
+
+            while (list.Count < 3)
+            {
+                string k = rng.Pick(kinds);
+                if (k == "species") continue;
+                if (used.Contains(k)) continue;
+                used.Add(k);
+
+                Order o = null;
+                if (k == "minLen")
+                {
+                    float top = pool.Length > 0 ? pool.Max(f => f.len[1]) : 50f;
+                    int cm = Mathf.Max(20, Mathf.RoundToInt(Mathf.Min(top * 0.6f, 20f + day * 8f) / 5f) * 5);
+                    o = new Order { kind=k, cm=cm, reward=Mathf.RoundToInt(10f + cm * 0.6f) };
+                }
+                else if (k == "glow")
+                {
+                    if (reach < 30f && day < 2) continue;
+                    o = new Order { kind=k, reward=34 };
+                }
+                else if (k == "count")
+                {
+                    string layer = reach >= 30f && rng.Next() < 0.5f ? "mid" : "shallow";
+                    o = new Order { kind=k, layer=layer, need=2, got=0, reward=layer=="mid"?40:18 };
+                }
+                else // stars
+                {
+                    int s = reach >= 30f ? 3 : 2;
+                    o = new Order { kind=k, stars=s, reward=s*14 };
+                }
+                o.reward = Mathf.RoundToInt(o.reward);
+                o.item = rng.Pick(new[]{"shrimp","shrimp","sweet","glow"});
+                o.done = false; o.id = UID++;
+                list.Add(o);
+            }
+            orders = list;
+            Emit("orders");
+        }
+
+        public bool OrderMatches(Order o, FishInstance fi)
+        {
+            if (o.done) return false;
+            var f = FISH_BY_ID[fi.id];
+            if (f.legend) return false;
+            switch (o.kind)
+            {
+                case "species": return fi.id == o.fish;
+                case "minLen":  return fi.len >= o.cm;
+                case "glow":    return HasGlow(f);
+                case "count":   return f.layer == o.layer;
+                case "stars":   return fi.stars >= o.stars;
+                default:        return false;
+            }
+        }
+
+        public float RoomBonus
+        {
+            get
+            {
+                float k = 0f;
+                foreach (var uid in room) k += FISH_BY_ID[fishes[uid].id].legend ? PACE.roomBonus * 2f : PACE.roomBonus;
+                return k;
+            }
+        }
+
+        // ─────── 饵和线 ───────
+        int BaitCount(string type) => baitInv.TryGetValue(type, out int n) ? n : 0;
+        void InvBait(string type, int delta) { if (baitInv.ContainsKey(type) && !IsInfinite(type)) baitInv[type] += delta; }
+        bool IsInfinite(string type) => BaitCount(type) < 0;
+
+        public bool CanTakeBait(string type) => phase == "play" && (IsInfinite(type) || BaitCount(type) > 0);
+
+        public bool TakeBait(string type)
+        {
+            if (!CanTakeBait(type)) return false;
+            if (!IsInfinite(type)) InvBait(type, -1);
+            Hint("cast");
+            return true;
+        }
+
+        public void ReturnBait(string type)
+        {
+            if (!IsInfinite(type)) InvBait(type, 1);
+            Emit("baitBack", new(){{"bait",type}});
+        }
+
+        public bool CanAttach => phase == "play" && !dawnWait && System.Array.IndexOf(new string[]{"empty","stopped","sinking","reeling"}, rod.state) >= 0 && rod.visitor == null;
+
+        public bool CastBait(string type, Vector3 point)
+        {
+            if (!CanAttach) return false;
+            var R = rod;
+            if (R.bait != null) ReturnBait(R.bait);
+            float want = L.DepthAt(point.x, point.z);
+            R.bait = type; R.state = "sinking"; R.depth = 0f; R.visitor = null; R.lastRoll = 0f;
+            R.at = point; R.target = Mathf.Max(0.5f, Mathf.Min(want, LineLen));
+            R.limited = want > LineLen + 0.5f;
+            Emit("cast", new(){{"bait",type},{"at",point},{"depth",R.target},{"limited",R.limited}});
+            Hint("wait");
+            return true;
+        }
+
+        // 兼容旧接口
+        public bool AttachBait(string type)
+        {
+            float rof = L.RadiusOf(LineLen);
+            return CastBait(type, new Vector3(L.holeC.x, L.waterY, L.holeC.z + rof + 0.02f));
+        }
+
+        public void LinePull(float amount)
+        {
+            var R = rod;
+            if (amount <= 0f) return;
+            if (R.state == "bite")
+            {
+                R.hookPull += amount;
+                if (R.hookPull >= TUNING.hookPull) HookSet(R.hookPull - TUNING.hookPull);
+                return;
+            }
+            if ((R.state == "sinking" || R.state == "stopped") && !InTut)   // 教学时第一条鱼正在来：没咬钩时随手一捏不把钩提上来，免得新手来回重来
+            {
+                R.hookPull += amount;
+                if (R.hookPull >= TUNING.retrievePull) Retrieve();
+            }
+        }
+
+        public void LineRelease() { rod.hookPull = 0f; }
+
+        void Retrieve()
+        {
+            var R = rod;
+            if (R.visitor != null) { Emit("spook", new(){{"fish",R.visitor.fish.id}}); R.visitor = null; }
+            R.state = "reeling"; R.reelFrom = R.depth; R.t = 0f; R.hookPull = 0f;
+            Hint("bait");
+            Emit("retrieve");
+        }
+
+        void HookSet(float extraPull)
+        {
+            var R = rod; var v = R.visitor;
+            R.state = "fight"; R.hookPull = 0f;
+            R.fight = new Fight(v.fish, v.sizeK, LineStr, rng) { gentle = InTut };
+            if (extraPull > 0f) R.fight.Update(0f, true, extraPull);
+            Emit("hook", new(){{"fish",v.fish.id},{"legend",v.fish.legend}});
+            Hint("fight");
+        }
+
+        // ─────── 谁会来咬 ───────
+        public struct CandidateResult
+        {
+            public List<(FishDef fish, float w, bool legend)> list;
+            public float boost;
+        }
+
+        public CandidateResult Candidates(float depth = -1f, string bait = null)
+        {
+            if (depth < 0f) depth = rod.depth;
+            if (bait == null) bait = rod.bait;
+            var list = new List<(FishDef, float, bool)>();
+            if (bait == null) return new CandidateResult { list=list, boost=0f };
+            string t = TimeName, w = weather;
+            bool night = t == "night";
+            float glowBoost = 0f;
+            if (night) foreach (var uid in room) if (HasGlow(FISH_BY_ID[fishes[uid].id])) glowBoost += 0.04f;
+
+            foreach (var f in FISH)
+            {
+                if (depth < f.d[0] || depth > f.d[1] + 0.5f) continue;
+                if (f.times.Length > 0 && System.Array.IndexOf(f.times, t) < 0) continue;
+                if (f.weather.Length > 0 && System.Array.IndexOf(f.weather, w) < 0) continue;
+                if (!f.baits.TryGetValue(bait, out int bw) || bw == 0) continue;
+                if (f.needLamp && !invLamp) continue;
+                if (f.legend) { list.Add((f, 0f, true)); continue; }
+                list.Add((f, (float)bw / (0.6f + 0.5f * f.rarity), false));
+            }
+            return new CandidateResult { list=list, boost=glowBoost };
+        }
+
+        // 注意：roll() 可以被测试替换（g.roll = () => {}）—— C# 里用 Action 委托
+        public Action Roll;
+
+        // 教学的第一条鱼：这一层里力气最小的普通鱼，很快游过来、只试探一下就咬、咬钩窗口放长
+        void TutRoll()
+        {
+            var normal = Candidates().list.Where(c => !c.legend).Select(c => c.fish).ToList();
+            if (normal.Count == 0) { DefaultRoll(); return; }
+            var pick = normal.OrderBy(f => f.power).First();
+            if (tut == "again")   // 教交订单：来一条委托要的鱼（这一层里有就挑它；没有就挑能满足某张订单的）
+            {
+                var want = orders.Where(o => !o.done).Select(o => normal.FirstOrDefault(f => OrderMatches(o, new FishInstance { id = f.id, len = (f.len[0] + f.len[1]) / 2, stars = f.rarity, sizeK = 0.5f }))).FirstOrDefault(f => f != null);
+                if (want == null) { var mo = orders.FirstOrDefault(o => !o.done && o.kind == "species" && !FISH_BY_ID[o.fish].legend); if (mo != null) want = FISH_BY_ID[mo.fish]; }   // 这一层没有：教学里直接让委托要的那条来（保证教得完）
+                if (want != null) pick = want;
+            }
+            rod.visitor = new Visitor { fish = pick, sizeK = 0.2f + 0.3f * rng.Next(), phase = "approach", t = rng.Range(1.2f, 2f), nibbles = 1, returned = false, tut = true };
+            Emit("approach", new(){{"fish",pick.id},{"legend",false}});
+        }
+
+        void DefaultRoll()
+        {
+            var R = rod; var r = rng;
+            var cands = Candidates();
+            var allLeg = cands.list.Where(c => c.legend).ToList();
+            var normal = cands.list.Where(c => !c.legend).ToList();
+            FishDef pick = null;
+
+            foreach (var c in allLeg)
+            {
+                bool asked = orders.Any(o => o.main && !o.done && o.fish == c.fish.id);
+                float ch = PACE.legendChance * (legends.Contains(c.fish.id) ? 0.3f : 1f) * (asked ? 2.5f : 1f);
+                if (r.Next() < ch) { pick = c.fish; break; }
+            }
+            if (pick == null)
+            {
+                if (normal.Count == 0 || r.Next() > PACE.biteChance + cands.boost) return;
+                float sum = normal.Sum(c => c.w); float x = r.Next() * sum;
+                foreach (var c in normal) { x -= c.w; if (x <= 0f) { pick = c.fish; break; } }
+                if (pick == null) pick = normal[normal.Count - 1].fish;
+            }
+            R.visitor = new Visitor
+            {
+                fish = pick, sizeK = r.Next(), phase = "approach",
+                t = r.Range(PACE.approach[0], PACE.approach[1]) * (pick.legend ? 1.6f : 1f),
+                nibbles = r.Int(PACE.nibbles[0], PACE.nibbles[1]),
+                returned = false
+            };
+            Emit("approach", new(){{"fish",pick.id},{"legend",pick.legend}});
+        }
+
+        void TickVisitor(float dt)
+        {
+            var R = rod; var v = R.visitor;
+            if (v == null) return;
+            v.t -= dt;
+            if (v.t > 0f) return;
+            if (v.phase == "approach" || v.phase == "nibble")
+            {
+                if (v.nibbles > 0)
+                {
+                    v.nibbles -= 1; v.phase = "nibble"; v.t = rng.Range(PACE.nibbleGap[0], PACE.nibbleGap[1]);
+                    Emit("nibble", new(){{"fish",v.fish.id},{"reveal",invFloat}});
+                    return;
+                }
+                v.phase = "bite"; R.state = "bite"; R.hookPull = 0f;
+                v.t = v.fish.bite * (v.tut ? 2.5f : 1f);
+                Emit("bite", new(){{"fish",v.fish.id},{"legend",v.fish.legend}});
+                Hint("hookset");
+                return;
+            }
+            if (v.phase == "bite")
+            {
+                total.missed += 1;
+                R.state = "stopped";
+                if ((!v.returned && rng.Next() < PACE.missReturn) || InTut)   // 教学时没提住一定回来
+                {
+                    v.returned = true; v.phase = "approach"; v.nibbles = 0; v.t = rng.Range(2f, 4f);
+                    Emit("miss", new(){{"fish",v.fish.id},{"back",true}});
+                }
+                else { R.visitor = null; Emit("miss", new(){{"fish",v.fish.id},{"back",false}}); }
+            }
+        }
+
+        // ─────── 搏鱼 ───────
+        public void FightInput(float dt, bool pinched, float pull, float give, bool frozen)
+        {
+            var R = rod; var F = R.fight;
+            if (R.state != "fight" || F == null) return;
+            F.Update(dt, pinched, pull, give, frozen);
+            foreach (var e in F.Drain())
+            {
+                var extra = new Dictionary<string, object> { {"fish", F.fish.id} };
+                if (e.type == "state") extra["state"] = e.state;
+                if (e.type == "reel") extra["amount"] = e.amount;
+                if (e.type == "phase") extra["phase"] = e.phase;
+                Emit("fight_" + e.type, extra);
+                if (e.type == "warn") Hint("give");
+                if (e.type == "phase") Hint("breath");
+            }
+            if (F.done == "broke")
+            {
+                total.broke += 1;
+                R.state = "empty"; R.bait = null; R.fight = null; R.visitor = null;
+                Emit("broke", new(){{"fish",F.fish.id}});
+            }
+            else if (F.done == "landed") Land();
+        }
+
+        public void Land()
+        {
+            var R = rod; var v = R.visitor; var f = v.fish;
+            int lenCm = Mathf.RoundToInt(f.len[0] + (f.len[1] - f.len[0]) * v.sizeK);
+            int stars = Mathf.Min(5, f.rarity + (v.sizeK > 0.9f && !f.legend ? 1 : 0));
+            var fi = new FishInstance { uid=UID++, id=f.id, len=lenCm, sizeK=v.sizeK, stars=stars, where="show", isNew=!dex.ContainsKey(f.id), day=day };
+            fishes[fi.uid] = fi;
+
+            var d = dex.TryGetValue(f.id, out var de) ? de : (dex[f.id] = new DexEntry());
+            d.count += 1; d.maxLen = Mathf.Max(d.maxLen, lenCm);
+            string cond = $"{TimeName}|{weather}|{R.bait}";
+            if (!d.conds.Contains(cond)) d.conds.Add(cond);
+            if (fi.isNew) dayStats.newSpecies.Add(f.id);
+            dayStats.caught += 1; total.caught += 1;
+
+            // 传说委托完成
+            var mt = orders.FirstOrDefault(o => o.main && !o.done && o.fish == f.id && f.legend);
+            if (mt != null)
+            {
+                mt.done = true;
+                int pay = Mathf.RoundToInt(mt.reward * (1f + RoomBonus));
+                coins += pay; total.coins += pay; dayStats.income += pay; dayStats.orders += 1; total.orders += 1;
+                Emit("orderDone", new(){{"order",mt.id},{"pay",pay},{"item",(object)null},{"main",true}});
+            }
+
+            if (f.legend)
+            {
+                legends.Add(f.id);
+                if (legends.Count >= 3 && !won) { won = true; Emit("allLegends"); }
+            }
+
+            R.state = "landing"; R.t = 0f; R.showUid = fi.uid; R.fight = null; R.visitor = null; R.bait = null;
+            UpdateEnvelop();
+            Emit("landing", new(){{"uid",fi.uid},{"fish",f.id},{"legend",f.legend},{"isNew",fi.isNew}});
+        }
+
+        // ─────── 天空包裹 ───────
+        float EnvelopTarget()
+        {
+            // 11-28 用户：天空只跟着“房间里养了几条鱼”一点点长（不再按收集、不再分天花板 / 墙两段）。
+            //   第一条放进房间就在池子正上方开一小块；普通鱼每条 +0.08（最多 8 条），传说每条 +0.1（3 条）；养满 = 1（天空一直盖到墙脚上面一点）。只增不减（UpdateEnvelop 里取大）。
+            int normal = room.Count(u => !FISH_BY_ID[fishes[u].id].legend), lg = room.Count - normal;
+            if (room.Count == 0) return 0f;
+            return Mathf.Min(1f, 0.06f + Mathf.Min(PACE.roomMax, normal) * 0.08f + Mathf.Min(3, lg) * 0.1f);
+        }
+
+        void UpdateEnvelop()
+        {
+            float t = EnvelopTarget();
+            if (t > envelop + 1e-6f)
+            {
+                float from = envelop; envelop = t;
+                Emit("envelop", new(){{"from",from},{"to",t}});
+            }
+        }
+
+        // ─────── 鱼的去向 ───────
+        public int FishValue(FishInstance fi)
+        {
+            var f = FISH_BY_ID[fi.id];
+            return Mathf.RoundToInt(f.price * (0.7f + 0.6f * fi.sizeK) * (1f + 0.3f * (fi.stars - f.rarity)));
+        }
+
+        public bool GrabFish(int uid)
+        {
+            if (!fishes.TryGetValue(uid, out var fi)) return false;
+            if (fi.where == "basket") basket.Remove(uid);
+            if (fi.where == "room") room.Remove(uid);
+            if (fi.where == "show") { rod.state = "empty"; rod.showUid = null; Hint("choose"); }
+            fi.from = fi.where; fi.where = "hand";
+            Emit("grabFish", new(){{"uid",uid}});
+            return true;
+        }
+
+        public struct PutResult { public bool ok; public string where; public string why; }
+
+        public PutResult PutFish(int uid, string target, Vector3? pos = null)
+        {
+            if (!fishes.TryGetValue(uid, out var fi)) return new PutResult { ok=false };
+            var f = FISH_BY_ID[fi.id];
+
+            PutResult toBasket(string why)
+            {
+                if (basket.Count >= PACE.basketMax) return toRoom(why ?? "basketFull", true);
+                fi.where = "basket"; basket.Add(uid);
+                Emit("toBasket", new(){{"uid",uid},{"why",(object)why}});
+                if (!InTut) { if (orders.Any(o => !o.done && OrderMatches(o, fi))) Hint("deliver"); else if (basket.Count >= 3) Hint("sell"); }   // 第一次碰到才提
+                return new PutResult { ok=why==null, where="basket", why=why };
+            }
+
+            PutResult toRoom(string why, bool fallback)
+            {
+                int normalCnt = room.Count(u => !FISH_BY_ID[fishes[u].id].legend);
+                if (!f.legend && normalCnt >= PACE.roomMax)
+                {
+                    if (fallback) { Sell(fi, true); return new PutResult { ok=false, where="sold", why="full" }; }
+                    return toBasket("roomFull");
+                }
+                fi.where = "room"; room.Add(uid);
+                fi.swim = NewSwimmer(fi, pos ?? L.show);
+                if (!fallback) Used("room"); Emit("toRoom", new(){{"uid",uid},{"legend",f.legend},{"why",(object)why}});   // why = basketFull：鱼篓满了自动游进房间（提示要说原因）
+                UpdateEnvelop();
+                return new PutResult { ok=true, where="room", why=why };
+            }
+
+            if (f.legend) return toRoom(null, false);
+            if (target == "basket") return toBasket(null);
+            if (target == "room") return toRoom(null, false);
+            if (target == "scale") { Sell(fi); return new PutResult { ok=true, where="sold" }; }
+            if (target == "order")
+            {
+                var o = orders.FirstOrDefault(x => OrderMatches(x, fi));
+                if (o == null) { Emit("orderReject", new(){{"uid",uid}}); return toBasket("noOrder"); }
+                fishes.Remove(uid);
+                if (o.kind == "count") { o.got += 1; if (o.got < o.need) { Emit("orderProgress", new(){{"order",o.id}}); return new PutResult { ok=true, where="order" }; } }
+                o.done = true;
+                int pay = Mathf.RoundToInt(o.reward * (1f + RoomBonus));
+                coins += pay; total.coins += pay; dayStats.income += pay; dayStats.orders += 1; total.orders += 1;
+                if (o.item != null) InvBait(o.item, BAITS[o.item].pack);
+                Used("orders"); Emit("orderDone", new(){{"order",o.id},{"pay",pay},{"item",(object)o.item},{"main",o.main}});
+                return new PutResult { ok=true, where="order" };
+            }
+            return toBasket(null);
+        }
+
+        public int Sell(FishInstance fi, bool auto = false)
+        {
+            int v = FishValue(fi);
+            fishes.Remove(fi.uid);
+            coins += v; total.coins += v; dayStats.income += v;
+            Emit("sold", new(){{"uid",fi.uid},{"fish",fi.id},{"coins",v},{"auto",auto}});
+            return v;
+        }
+
+        // ─────── 房间里的鱼（简化 boids）───────
+        public SwimState NewSwimmer(FishInstance fi, Vector3 pos)
+        {
+            var f = FISH_BY_ID[fi.id];
+            float size = RoomSize(f, fi.len);
+            var s = new SwimState
+            {
+                pos = pos, vel = new Vector3(rng.Range(-0.1f, 0.1f), 0f, rng.Range(-0.1f, 0.1f)),
+                target = null, retarget = 0f, size = size,
+                speed = f.legend ? 0.22f : 0.16f + 0.12f * rng.Next(),
+                slow = 0f, grow = f.legend ? 0f : 1f
+            };
+            s.pos = ClampSwim(s.pos, size);
+            return s;
+        }
+
+        public Vector3 ClampSwim(Vector3 p, float size)
+        {
+            var S = L.swim; float m = size * 0.5f;
+            return new Vector3(
+                Mathf.Clamp(p.x, S.minX + m, S.maxX - m),
+                Mathf.Clamp(p.y, S.minY + m * 0.4f, S.maxY - m * 0.4f),
+                Mathf.Clamp(p.z, S.minZ + m, S.maxZ - m));
+        }
+
+        public float HeadClear(SwimState s) => TUNING.headClear + s.size * 0.5f;
+
+        Vector3 PickSwimTarget(SwimState s)
+        {
+            var S = L.swim;
+            for (int k = 0; k < 20; k++)
+            {
+                var p = new Vector3(rng.Range(S.minX, S.maxX), rng.Range(S.minY + 0.3f, S.maxY), rng.Range(S.minZ, S.maxZ));
+                if (Vector3.Distance(p, head) < HeadClear(s) + 0.3f) continue;
+                if (L.InsideObstacle(p, s.size * 0.5f + 0.1f, out _)) continue;
+                return ClampSwim(p, s.size);
+            }
+            return ClampSwim(new Vector3(0f, S.maxY - 0.2f, S.minZ + 0.5f), s.size);
+        }
+
+        bool ShowLegend()
+        {
+            return rod.showUid.HasValue && fishes.TryGetValue(rod.showUid.Value, out var fi) && FISH_BY_ID[fi.id].legend;
+        }
+
+        (Vector3 c, float half, float r)? LegendCapsule()
+        {
+            if (rod.state != "landing" && rod.state != "show") return null;
+            if (!rod.showUid.HasValue || !fishes.TryGetValue(rod.showUid.Value, out var fi)) return null;
+            if (!FISH_BY_ID[fi.id].legend) return null;
+            float half = ShowSize(FISH_BY_ID[fi.id], fi.len) * 0.5f;
+            return (L.legendShow, half * 0.8f, half * 0.3f);
+        }
+
+        public void TickRoom(float dt, List<(bool present, Vector3 pos)> hands = null)
+        {
+            var list = room.Select(u => fishes[u]).ToList();
+            foreach (var fi in list)
+            {
+                var s = fi.swim;
+                s.grow = Mathf.Min(1f, s.grow + dt / 1.6f);
+                s.retarget -= dt;
+                if (s.target == null || s.retarget <= 0f || Vector3.Distance(s.pos, s.target.Value) < 0.25f)
+                {
+                    s.target = PickSwimTarget(s);
+                    s.retarget = 5f + rng.Range(0f, 6f);
+                }
+
+                float slowTarget = 0f;
+                if (hands != null) foreach (var h in hands) if (h.present && Vector3.Distance(h.pos, s.pos) < TUNING.roomSlow + s.size * 0.4f) slowTarget = 1f;
+                s.slow += (slowTarget - s.slow) * Mathf.Min(1f, dt * 4f);
+
+                Vector3 want = VNorm(s.target.Value - s.pos) * s.speed * (1f - 0.85f * s.slow);
+                Vector3 steer = want - s.vel;
+
+                // 分离：别的鱼
+                foreach (var o in list)
+                {
+                    if (o == fi) continue;
+                    Vector3 dv = s.pos - o.swim.pos; float lv = dv.magnitude;
+                    float need = (s.size + o.swim.size) * 0.5f + 0.12f;
+                    if (lv < need && lv > 1e-4f) steer += dv * ((need - lv) / lv * 2.5f);
+                }
+
+                // 头保持距离
+                Vector3 dh = s.pos - head; float lh = dh.magnitude;
+                float needH = HeadClear(s);
+                if (lh < needH + 0.25f) steer += VNorm(dh) * ((needH + 0.25f - lh) * 4f);
+
+                // 传说避让
+                var lg = LegendCapsule();
+                if (lg.HasValue)
+                {
+                    float qx = Mathf.Clamp(s.pos.x, lg.Value.c.x - lg.Value.half, lg.Value.c.x + lg.Value.half);
+                    Vector3 q = new Vector3(qx, lg.Value.c.y, lg.Value.c.z);
+                    Vector3 dd = s.pos - q; float ll = dd.magnitude; float need2 = lg.Value.r + s.size * 0.5f + 0.15f;
+                    if (ll < need2)
+                    {
+                        steer += (ll > 1e-4f ? dd.normalized : Vector3.up) * ((need2 - ll) * 5f);
+                        if (ll < need2 * 0.8f) s.pos = q + (ll > 1e-4f ? dd.normalized : Vector3.up) * (need2 * 0.8f);
+                    }
+                }
+
+                // 虚拟物体推开
+                if (L.InsideObstacle(s.pos, s.size * 0.5f + 0.08f, out var ob))
+                {
+                    Vector3 c = new Vector3((ob.minX + ob.maxX) / 2f, (ob.minY + ob.maxY) / 2f, (ob.minZ + ob.maxZ) / 2f);
+                    Vector3 away = s.pos - c; away.y = Mathf.Max(away.y, 0.3f);
+                    steer += VNorm(away) * 0.8f;
+                }
+
+                Vector3 nv = s.vel + steer * Mathf.Min(1f, dt * 1.6f);
+                // 11-27 用户：空中的鱼转弯别僵 → 鱼不会横着滑、不会原地掉头：速度方向每秒最多转 60°，上下最多抬 / 低 25°（真鱼是顺着身子划弧线转弯）
+                float nsp = nv.magnitude, osp = s.vel.magnitude;
+                if (osp > 0.03f && nsp > 1e-5f) nv = Vector3.RotateTowards(s.vel / osp, nv / nsp, 60f * Mathf.Deg2Rad * dt, 0f) * nsp;
+                float hz = new Vector2(nv.x, nv.z).magnitude; nv.y = Mathf.Clamp(nv.y, -hz * 0.47f, hz * 0.47f);
+                s.vel = nv;
+                float sp = s.vel.magnitude;
+                float maxSp = s.speed * 1.4f * (1f - 0.8f * s.slow) + 0.02f;
+                if (sp > maxSp) s.vel = s.vel * (maxSp / sp);
+                s.pos = ClampSwim(s.pos + s.vel * dt, s.size);
+
+                // 硬约束：不重叠
+                foreach (var o in list)
+                {
+                    if (o == fi) continue;
+                    Vector3 dv = s.pos - o.swim.pos; float lv = dv.magnitude;
+                    float minD = (s.size + o.swim.size) * 0.3f + 0.08f;
+                    if (lv < minD && lv > 1e-4f) s.pos += dv * ((minD - lv) / lv * 0.5f);
+                }
+                s.pos = ClampSwim(s.pos, s.size);
+
+                // 头安全距离
+                Vector3 dh2 = s.pos - head; float lh2 = dh2.magnitude;
+                if (lh2 < needH) s.pos = head + VNorm(dh2) * needH;
+            }
+        }
+
+        static Vector3 VNorm(Vector3 v)
+        {
+            float l = v.magnitude;
+            return l > 1e-4f ? v / l : Vector3.zero;
+        }
+
+        // ─────── 商店 ───────
+        public int? ShopPrice(string item)
+        {
+            var it = Array.Find(SHOP, s => s.id == item);
+            if (it == null) return null;
+            if (it.kind == "lineLen") return invLen < 3 ? LINE_LEN_PRICE[invLen + 1] : (int?)null;
+            if (it.kind == "lineStr") return invStr < 3 ? LINE_STR_PRICE[invStr + 1] : (int?)null;
+            if (it.kind == "lamp") return !invLamp ? it.price : (int?)null;
+            if (it.kind == "float") return !invFloat ? it.price : (int?)null;
+            if (it.kind == "bait") return BAITS[it.bait].price;
+            return null;
+        }
+
+        public bool Buy(string item)
+        {
+            var price = ShopPrice(item);
+            if (!price.HasValue) { Emit("buyFail", new(){{"item",item},{"why","soldOut"}}); return false; }
+            if (coins < price.Value) { Emit("buyFail", new(){{"item",item},{"why","coins"}}); return false; }
+            var it = Array.Find(SHOP, s => s.id == item);
+            coins -= price.Value;
+            var undo = new UndoBuy { item=item, price=price.Value, t=time };
+            if (it.kind == "lineLen") { invLen += 1; undo.undo = () => invLen -= 1; }
+            else if (it.kind == "lineStr") { invStr += 1; undo.undo = () => invStr -= 1; }
+            else if (it.kind == "lamp") { invLamp = true; undo.undo = () => invLamp = false; }
+            else if (it.kind == "float") { invFloat = true; undo.undo = () => invFloat = false; }
+            else if (it.kind == "bait") { int n = BAITS[it.bait].pack; InvBait(it.bait, n); undo.undo = () => InvBait(it.bait, -n); }
+            lastBuy = undo;
+            Emit("bought", new(){{"item",item},{"price",price.Value}});
+            return true;
+        }
+
+        public bool Refund(string item)
+        {
+            var u = lastBuy;
+            if (u == null || u.item != item || time - u.t > 6f) return false;
+            var it = Array.Find(SHOP, s => s.id == item);
+            if (it.kind == "bait" && BaitCount(it.bait) < BAITS[it.bait].pack) return false;
+            u.undo?.Invoke(); coins += u.price; lastBuy = null;
+            Emit("refund", new(){{"item",item}});
+            return true;
+        }
+
+        // ─────── 提示 ───────
+        void Hint(string k) { if (hints.Contains(k)) return; hints.Add(k); Emit("hint", new(){{"key",k}}); }
+
+        // ─────── 每帧 ───────
+        public void SetHead(Vector3 p) { head = p; }
+
+        public void Tick(float dt, List<(bool present, Vector3 pos)> hands = null)
+        {
+            time += dt; phaseT += dt;
+            if (phase == "intro" && phaseT > 7f) { StartDay(); Hint("bait"); }
+            if (phase == "dayEnd" && phaseT > 12f) NextDay();
+            if (phase == "play")
+            {
+                if (ClockRunning)
+                {
+                    dayT += dt;
+                    if (dayT >= TIME_LEN * 4f) { dayT = TIME_LEN * 4f; if (!dawnWait) { dawnWait = true; Emit("dawnWait"); } }
+                }
+                // 11-27 用户：别在玩家钓鱼时弹结算 → 天亮的时刻到了，先等手头这竿收完（鱼竿空着、手里没东西）再进结算；
+                // 进结算前先有“时钟走一圈”的过程（表现层 2.4 秒），这段时间内不能再抛竿
+                if (dawnWait && rod.visitor == null && (rod.state == "sinking" || rod.state == "stopped")) { dawnReelT += dt; if (dawnReelT > 1.5f) { dawnReelT = 0; Retrieve(); Emit("dawnReel"); } }   // 线在水里、没鱼咬：天亮了慢慢自己收回来（有鱼在咬就等它）
+                else dawnReelT = 0;
+                if (dawnWait && rod.state == "empty" && !Busy) { dawnT += dt; if (dawnT >= DawnLead) { dawnWait = false; dawnT = 0; EndDay(); } }
+                else dawnT = 0;
+                TickRod(dt);
+                TickWeather(dt);
+            }
+            TickRoom(dt, hands);
+        }
+
+        void TickRod(float dt)
+        {
+            var R = rod; R.t += dt;
+            if (R.state == "sinking")
+            {
+                R.depth += (4f + 0.14f * R.depth) * dt;  // sinkBase + sinkK × depth（原型是这个公式）
+                if (R.depth >= R.target) { R.depth = R.target; R.state = "stopped"; R.lastRoll = 0f; Emit("stop", new(){{"depth",R.depth},{"max",R.limited}}); }
+            }
+            else if (R.state == "stopped")
+            {
+                if (R.visitor == null) { R.lastRoll += dt; if (R.lastRoll >= (InTut ? 1.2f : PACE.biteRoll)) { R.lastRoll = 0f; if (InTut && Roll == null) TutRoll(); else (Roll ?? DefaultRoll)(); } }
+                TickVisitor(dt);
+            }
+            else if (R.state == "bite") TickVisitor(dt);
+            else if (R.state == "reeling")
+            {
+                R.depth = Mathf.Max(0f, R.reelFrom * (1f - R.t / PACE.reelUp));
+                if (R.t >= PACE.reelUp) { R.depth = 0f; R.state = "empty"; if (R.bait != null) ReturnBait(R.bait); R.bait = null; R.at = null; Emit("reeled"); }
+            }
+            else if (R.state == "landing")
+            {
+                if (R.t >= (ShowLegend() ? 3.6f : PACE.landing)) { R.state = "show"; R.t = 0f; Emit("show", new(){{"uid",R.showUid}}); }
+            }
+            else if (R.state == "show")
+            {
+                FishInstance fi = null;
+                if (rod.showUid.HasValue) fishes.TryGetValue(rod.showUid.Value, out fi);
+                float extra = fi != null && FISH_BY_ID[fi.id].legend ? 4f : 0f;
+                if (R.t >= (PACE.showAuto + extra) * (InTut ? 3f : 1f))   // 教学时多等等玩家自己放
+                {
+                    int uid = R.showUid.Value; R.state = "empty"; R.showUid = null;
+                    fi.where = "hand";
+                    PutFish(uid, "basket", L.show);
+                }
+            }
+        }
+
+        void TickWeather(float dt)
+        {
+            flash = Mathf.Max(0f, flash - dt * 3f);
+            if (weather != "thunder") return;
+            nextThunder -= dt;
+            if (nextThunder <= 0f)
+            {
+                nextThunder = rng.Range(10f, 22f);
+                flash = 1f;
+                Emit("thunder", new(){{"double",rng.Next()<0.4f}});
+            }
+        }
+
+        // ── 供测试使用的公共辅助接口 ──
+
+        /// <summary>position 是否在某个障碍物内（返回该障碍物，否则 null）</summary>
+        public Obstacle? InsideObstacle(Vector3 pos, float margin = 0f)
+        {
+            if (L.InsideObstacle(pos, margin, out var ob)) return ob;
+            return null;
+        }
+
+        /// <summary>头部安全距离（供 boid 和测试用）</summary>
+        public float HeadClearPublic(SwimState s) => HeadClear(s);
+    }
+}
