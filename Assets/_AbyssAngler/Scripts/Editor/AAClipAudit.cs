@@ -2,7 +2,7 @@
 //   1. 物体两两之间：临时加凸包碰撞体，Physics.ComputePenetration 算穿入深度，> 2 mm 就报（贴合 / 刚好接触不算）
 //   2. 扎进池水：水面以下、池口以内有顶点（浮漂除外；池边石头 / 水生芦苇允许在岸边 12 cm 以内浸在浅水里，但不许低于地板 —— 11-28 池边改成半浸的石头 + 浅水芦苇）
 //   3. 沉到地板以下：池口外 y < −2 mm 的顶点
-// 不参与：透视替身（房间）、天空、池水 / 遮罩 / 池壁 / 深海、水下鱼影、金云、鱼线、暖帘（布片，和挂杆本来就贴着）、LOD1 以下
+// 不参与：透视替身（房间）、天空、池水 / 遮罩 / 池壁 / 深海、水下鱼影、金云、鱼线、光点粒子与电弧（GlowBits / LineRenderer）、暖帘（布片，和挂杆本来就贴着）、LOD1 以下
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -25,6 +25,7 @@ namespace AbyssAngler.EditorTools
         static bool Skip(Renderer r)
         {
             if (r.sharedMaterial && r.sharedMaterial.shader && r.sharedMaterial.shader.name == "AA/FishShadow") return true;
+            if (r.GetComponent<GlowBits>() || r.GetComponent<LineRenderer>()) return true;   // 光点粒子 / 电弧：没有实体的发光面片（11-28）
             var t = r.transform; var root = t.root.name;
             if (SkipRoots.Contains(root)) return true;
             for (var p = t; p; p = p.parent) { if (SkipNames.Any(n => p.name.StartsWith(n))) return true; if (p.name.StartsWith("LOD") && p.name != "LOD0") return true; }

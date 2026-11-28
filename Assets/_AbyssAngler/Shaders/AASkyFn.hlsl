@@ -120,7 +120,9 @@ half3 aaSkyLive(float3 d, half4 base, float clock, float wet, float flash, float
     if (show > 0.002)
     {
         float3 md = normalize(float3(-0.35, 0.75, 0.55)); float mdot = dot(d, md);
-        c = lerp(c, half3(0.98, 0.96, 0.88), smoothstep(0.99885, 0.9991, mdot) * show);                                   // 月亮（视直径约 5°，边缘要利落 → 实时）
+        float mr = 0.0458 * (1 + 0.9 * _AAMoonK), mc = cos(mr), me = cos(mr * 1.06);   // 月亮视半径约 2.6°，月鲸出水时放大到约 5°
+        c += half3(0.55, 0.6, 0.75) * pow(saturate((mdot - 0.95) / 0.05), 3) * 0.35 * _AAMoonK * show;   // 月晕跟着铺开
+        c = lerp(c, lerp(half3(0.98, 0.96, 0.88), half3(1.0, 0.99, 0.95), _AAMoonK), smoothstep(me, mc, mdot) * show);                                   // 月亮（视直径约 5°，边缘要利落 → 实时）
         float2 sp = d.xz / max(0.15, d.y + 0.35) * 26; float2 gi = floor(sp); float r = lw_h21(gi); float2 off = float2(lw_h21(gi + 3.7), lw_h21(gi + 9.1)) * 0.6 + 0.2;
         float star = step(0.86, r) * smoothstep(0.09, 0.03, length(frac(sp) - off)) * (0.7 + 0.3 * sin(time * 0.8 + r * 40)) * step(0.08, h);
         c += star * show * half3(0.9, 0.92, 1);

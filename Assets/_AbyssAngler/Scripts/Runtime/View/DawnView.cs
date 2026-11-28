@@ -66,7 +66,7 @@ namespace AbyssAngler
                 lines[3].text = $"{Loc.T("总收入")} {Loc.T("{0} 文", r["coins"])}"; lines[4].text = Loc.T("用了 {0} 天", e.data["day"]); lines[5].text = Loc.T("捏一下，下一天") + " · " + Loc.T("继续钓"); return;
             }
             var s = (DayStats)e.data["stats"]; head.text = Loc.T("天亮了");
-            lines[0].text = Loc.T("第 {0} 天", e.data["day"]); lines[1].text = $"{Loc.T("今日收入")}  {Loc.T("{0} 文", Mathf.RoundToInt(s.income))}"; lines[2].text = $"{Loc.T("完成订单")}  {s.orders}";
+            lines[0].text = Loc.T("第 {0} 天", e.data["day"]) + (e.data.TryGetValue("title", out var tt) ? $" · {Loc.T("称号")} {Loc.T((string)tt)}" + (e.data.TryGetValue("titleUp", out var tu) && tu is true ? "  " + Loc.T("称号升级了！") : "") : "");   // 11-28：天亮挂轴写当前称号，升级那天提一句 lines[1].text = $"{Loc.T("今日收入")}  {Loc.T("{0} 文", Mathf.RoundToInt(s.income))}"; lines[2].text = $"{Loc.T("完成订单")}  {s.orders}";
             var names = string.Join(Loc.IsEn ? ", " : "、", s.newSpecies.Select(id => Loc.T(Defs.FISH_BY_ID[id].zh))); lines[3].text = $"{Loc.T("新收录")}  {(names.Length > 0 ? names : "—")}";
             lines[4].text = $"{Loc.T("明日天气")}  {Loc.T(G.nextWeather switch { "rain" => "雨", "thunder" => "雷雨", "fog" => "雾", _ => "晴" })}";
             lines[5].text = Loc.T("捏一下，下一天");

@@ -52,7 +52,7 @@ namespace AbyssAngler
         public void Tick(float dt)
         {
             bool play = G.phase is "play" or "dayEnd";
-            float clock = app.Clock, dusk = Mathf.Clamp01((clock - 2.2f) / 0.7f);   // 2.2 傍晚开始、2.9 起全出来
+            float clock = app.ViewClock, dusk = Mathf.Clamp01((clock - 2.2f) / 0.7f);   // 2.2 傍晚开始、2.9 起全出来
             float weather = G.weather is "rain" or "thunder" ? 0 : G.weather == "fog" ? 0.5f : 1;
             float target = play ? dusk * weather : 0;
             amount = Mathf.MoveTowards(amount, target, dt * 0.25f);   // 慢慢多起来 / 少下去（约 4 秒）
@@ -65,9 +65,11 @@ namespace AbyssAngler
                 // 慢慢飘：绕着家打转 + 柔和的随机推力（不会走远）
                 float a = t * 0.25f * f.speed + f.ph;
                 var wander = new Vector3(Mathf.PerlinNoise(a, f.ph) - 0.5f, (Mathf.PerlinNoise(f.ph, a * 0.7f) - 0.5f) * 0.6f, Mathf.PerlinNoise(a + 9.1f, f.ph + 3.3f) - 0.5f) * 0.5f;
-                var acc = (f.home + wander - f.pos) * 0.9f - f.vel * 1.2f;
+                var goal = f.home;
+                if (app.fireflyLure.HasValue && Vector3.Distance(f.home, app.fireflyLure.Value) < 2.5f) { float oa = t * 0.6f * f.speed + f.ph * 3; goal = app.fireflyLure.Value + new Vector3(Mathf.Cos(oa), Mathf.Sin(oa * 0.7f) * 0.5f, Mathf.Sin(oa)) * (0.22f + 0.1f * f.order); }   // 11-28：灯笼巨鮟的灯把附近的萤火虫引过去绕着飞
+                var acc = (goal + wander * (app.fireflyLure.HasValue ? 0.3f : 1) - f.pos) * 0.9f - f.vel * 1.2f;
                 foreach (var h in app.interaction.hands) if (h.present) { var d = f.pos - h.pos; float dd = d.magnitude; if (dd < 0.2f && dd > 1e-4f) acc += d / dd * (0.2f - dd) * 6f; }   // 手靠近：躲开
-                f.vel += acc * dt; f.vel = Vector3.ClampMagnitude(f.vel, 0.12f); f.pos += f.vel * dt;
+                f.vel += acc * dt; f.vel = Vector3.ClampMagnitude(f.vel, app.fireflyLure.HasValue ? 0.35f : 0.12f); f.pos += f.vel * dt;
                 if (f.pos.y < 0.08f) f.pos.y = 0.08f;
                 PushOut(ref f.pos, ref f.vel);
                 // 呼吸：亮 1~2 秒、暗一会儿，各只节奏不同

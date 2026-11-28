@@ -11,7 +11,7 @@ float fbm(float2 p) { float s = 0, a = 0.5; for (int k = 0; k < 5; k++) { s += a
 // 查表版（11-28 性能）：一次采样 = 一次 5 层 fbm。噪声图 aa_noise.png（AANoiseTex 生成，AAGlobals 设成全局 _AANoise）可无缝平铺。
 //   R = 5 层 fbm（4 格 / 整张 → 坐标 ×0.25）  G = 3 层 fbm（0~1）  B = 单层值噪声（32 格 / 整张）  A = 另一套 5 层 fbm
 //   只用第 0 级（不算导数，便宜；噪声频率低，不会闪）。值域和分布与程序版一致，阈值不用改。
-float _AAFog, _AAStorm, _AAWet;   // 天气（0~1，SkyView 慢慢过渡）：天空和边缘的云都用
+float _AAFog, _AAStorm, _AAWet, _AAMoonK;   // _AAMoonK：月鲸出水时月亮变大变亮（0~1）   // 天气（0~1，SkyView 慢慢过渡）：天空和边缘的云都用
 TEXTURE2D(_AANoise); SAMPLER(sampler_AANoise); TEXTURE2D(_AAPuff); SAMPLER(sampler_AAPuff);
 float4 noiseT4(float2 p) { return SAMPLE_TEXTURE2D_LOD(_AANoise, sampler_AANoise, p * 0.25, 0); }
 float fbmT(float2 p) { return noiseT4(p).r; }

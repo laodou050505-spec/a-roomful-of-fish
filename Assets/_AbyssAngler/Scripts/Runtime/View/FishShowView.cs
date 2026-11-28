@@ -19,7 +19,7 @@ namespace AbyssAngler
 
         AAApp app; Game G => app.game; Interaction It => app.interaction;
         readonly Dictionary<int, FishActor> actors = new(); readonly Dictionary<int, FishActor> twins = new(); readonly Dictionary<int, float> showT = new(), wetT = new();
-        class Landing { public int uid; public float t; public Vector3 from; public bool legend; }
+        class Landing { public int uid; public float t; public Vector3 from; public bool legend, slapped; public Quaternion baseRot = Quaternion.identity; public bool baseSet; public float[] lift; }
         Vector3? mouth; public Vector3? Mouth => mouth;   // 出水时鱼嘴的位置（鱼线拴在这里）
         Landing landing;
         readonly Light[] glows = new Light[4];
@@ -30,6 +30,8 @@ namespace AbyssAngler
             app = a; root = AA.Node(transform, "FishActors");
             for (int i = 0; i < glows.Length; i++) { var l = AA.Node(root, "FishGlow").gameObject.AddComponent<Light>(); l.type = LightType.Point; l.range = 1.6f; l.intensity = 0; l.shadows = LightShadows.None; glows[i] = l; }
         }
+        /// <summary>这条鱼现在的身子（传说的属性特效 / 满堂祭要用）</summary>
+        public bool TryActor(int uid, out FishActor a) => actors.TryGetValue(uid, out a);
         FishActor For(FishInstance fi) { if (!actors.TryGetValue(fi.uid, out var a)) { a = new FishActor(fi.id, root, false); actors[fi.uid] = a; showT[fi.uid] = 0; } return a; }
         /// 出水后 14 秒里慢慢干（展示、拿在手里、放进房间都算）
         void Dry(int uid, FishActor m, float dt) { if (!wetT.TryGetValue(uid, out var t)) return; t -= dt; if (t <= 0) { wetT.Remove(uid); m.Wet(0); } else { wetT[uid] = t; m.Wet(Mathf.SmoothStep(0, 1, t / 14f)); } }
@@ -66,13 +68,71 @@ namespace AbyssAngler
                 {
                     if (f.legend)
                     {
-                        // 传说破水 3.6 s：竖着拱出来 → 放平落到展示位置
-                        landing.t += dt; float k1 = AA.Ease(landing.t / 2.2f), k2 = AA.Ease((landing.t - 2f) / 1.6f);
-                        float z0 = L.holeC.z + L.holeR * 0.45f, yUp = Mathf.Lerp(-size * 0.55f, size * 0.5f + 0.2f, k1);
-                        m.root.position = new Vector3(target.x, Mathf.Lerp(yUp, target.y, k2), Mathf.Lerp(z0, target.z, k2));
-                        m.root.rotation = Quaternion.Euler(Mathf.Lerp(-90, 0, k2), 90, 0);
-                        m.amp = 0.7f; m.freq = 3; m.flop = 0.5f; m.flopPivot = 0.38f; m.hopScale = 0; Twin(sf, m, true);
-                        if (landing.t < 2.2f && Random.value < dt * 60) app.fx.Drop(new Vector3(target.x + Random.Range(-.25f, .25f), AALayout.PondC.y + Random.value * 0.4f, z0 + Random.Range(-.2f, .2f)), size);
+                        // 11-28 传说出水（Game.LegendLandT：雷鳗 9 s / 灯笼巨鮟 10 s / 月鲸 11 s）：每条传说有自己的展示动作 ——
+                        //   A 0~2 s   竖着、头朝上从池子远端慢慢拱出来（水面以下画成鱼影）
+                        //   B 绕圈（Game.LegendCircleT 秒，顺时针）离开水面，在玩家头顶上方缓缓绕一大圈（顺着游的方向转身、身子跟着弯，转身每秒有上限；经过屋台等道具时从上方掠过），绕圈中途做专属动作：
+                        //             雷鳗：盘成 S 形“之”字游走两下，再一下绷直；月鲸：太大，绕在更高处，整条慢慢翻个身，抬尾拍一下；灯笼巨鮟：慢慢绕，头左右晃两下
+                        //   C 1.5 s   慢慢落到面前的展示位置（绕完头本来就朝 +x，和展示朝向一致，不用掉头）
+                        landing.t += dt; float t = landing.t; var hp = app.cam.transform.position;
+                        float z0 = L.holeC.z + L.holeR * 0.45f, wy = AALayout.PondC.y;
+                        bool whale = f.id == "moonwhale", eel = f.id == "thundereel"; float tB = Game.LegendCircleT(f.id);
+                        float rad = whale ? 2.3f : eel ? 1.35f : 1.25f, hUp = whale ? 1.15f : eel ? 0.5f : 0.35f, sweep = Mathf.PI * 2 - (whale ? 0.62f : 0.42f);
+                        var top = new Vector3(target.x, size * 0.5f + 0.2f, z0);
+                        var cc = new Vector3(hp.x, hp.y + hUp, hp.z); float a0 = Mathf.Atan2(top.z - cc.z, top.x - cc.x);
+                        float Lift(float u) { if (landing.lift == null) return 0; float q = Mathf.Clamp01(u) * 72; int qi = Mathf.Min(71, (int)q); return Mathf.Lerp(landing.lift[qi], landing.lift[qi + 1], q - qi) * Mathf.SmoothStep(0, 1, u / 0.2f); }   // 出水时渐入（不跳）；末尾不收，交给最后 1.5 s 慢慢降下来
+                        Vector3 Circle0(float u) { float e = u * u * (3 - 2 * u), ang = a0 - e * sweep; var c = cc + new Vector3(Mathf.Cos(ang) * rad, Mathf.Sin(u * Mathf.PI) * 0.15f, Mathf.Sin(ang) * rad); c = Vector3.Lerp(top, c, Mathf.SmoothStep(0, 1, u / 0.22f)); return Vector3.Lerp(c, target, Mathf.SmoothStep(0, 1, (u - 0.8f) / 0.2f) * 0.5f); }
+                        if (landing.lift == null)
+                        {
+                            // 11-28 逐帧自查：绕圈会穿过屋台的暖帘和屋檐 → 沿整圈测一遍，鱼身（直的，按半长、半厚）落在道具上方的那几段抬高到顶面以上，再膨胀、抹平成一道平缓的起伏（像从屋台上方掠过去）
+                            float half = size * 0.5f, ry = whale ? 0.62f : eel ? 0.24f : size * 0.3f, rw = whale ? 0.5f : eel ? 0.36f : size * 0.2f; var raw = new float[73]; landing.lift = new float[73];
+                            for (int k = 6; k <= 64; k++) { float uu = k / 72f; var c0 = Circle0(uu); var fw = Circle0(Mathf.Min(1, uu + 0.01f)) - Circle0(Mathf.Max(0, uu - 0.01f)); raw[k] = AAObstacles.NeedLift(app, c0, fw, half + (eel ? 0.25f : 0.1f), rw, ry, 0.12f); }
+                            for (int k = 0; k <= 72; k++) { float mx = 0; for (int j = -6; j <= 6; j++) mx = Mathf.Max(mx, raw[Mathf.Clamp(k + j, 0, 72)]); landing.lift[k] = mx; }
+                            for (int pass = 0; pass < 2; pass++) { var sm = (float[])landing.lift.Clone(); for (int k = 0; k <= 72; k++) { float a = 0; for (int j = -4; j <= 4; j++) a += sm[Mathf.Clamp(k + j, 0, 72)]; landing.lift[k] = Mathf.Max(raw[k], a / 9f); } }
+                        }
+                        Vector3 Circle(float u)   // u 0~1 绕一圈（两头缓），开头从出水点并进来、结尾落向展示位置
+                        {
+                            float e = u * u * (3 - 2 * u), ang = a0 - e * sweep;   // 顺时针、少绕一小段：停在展示位左前方，最后顺着 +x 游进展示位（头朝向和展示时一致，不用回头）
+                            var c = cc + new Vector3(Mathf.Cos(ang) * rad, Mathf.Sin(u * Mathf.PI) * 0.15f, Mathf.Sin(ang) * rad);
+                            c = Vector3.Lerp(top, c, Mathf.SmoothStep(0, 1, u / 0.22f)) + Vector3.up * Lift(u);
+                            return Vector3.Lerp(c, target, Mathf.SmoothStep(0, 1, (u - 0.8f) / 0.2f) * 0.5f);
+                        }
+                        Vector3 P(float tt)
+                        {
+                            if (tt < 2f) { float k1 = AA.Ease(tt / 2f); return new Vector3(target.x, Mathf.Lerp(-size * 0.55f, top.y, k1), z0); }
+                            if (tt < 2f + tB) return Circle((tt - 2f) / tB);
+                            return Vector3.Lerp(Circle(1), target, AA.Ease((tt - 2f - tB) / 1.5f));
+                        }
+                        var pos = P(t);
+                        float u = Mathf.Clamp01((t - 2f) / tB), win = Mathf.SmoothStep(0, 1, (u - 0.3f) / 0.1f) * (1 - Mathf.SmoothStep(0, 1, (u - 0.72f) / 0.1f));   // 专属动作的窗口
+                        if (eel && t > 2f && t < 2f + tB)   // 雷鳗：“之”字游走（左右横移 ±22 cm，两下）
+                        {
+                            var vel = P(t + 0.05f) - pos; var side = Vector3.Cross(Vector3.up, vel.normalized);
+                            pos += side * Mathf.Sin((u - 0.3f) / 0.42f * Mathf.PI * 4) * 0.22f * win;
+                        }
+                        m.root.position = pos;
+                        if (t < 2f) { m.root.rotation = Quaternion.Euler(-90, 90, 0); Twin(sf, m, true); m.amp = 0.7f; m.freq = 3; m.flop = 0.4f; m.flopPivot = 0.38f; m.hopScale = 0; m.planeMin = m.planeMax = 0; }
+                        else
+                        {
+                            Twin(sf, m, false);
+                            // 基础朝向单独存一份（翻身 / 晃头叠在它上面，不会一帧帧累积）；转弯时身子弯向内侧（按偏航角速度）
+                            if (!landing.baseSet) { landing.baseRot = m.root.rotation; landing.baseSet = true; }
+                            var d = P(t + 0.08f) - P(t); var f0 = landing.baseRot * Vector3.forward;
+                            float hzd = new Vector2(d.x, d.z).magnitude; if (d.sqrMagnitude > 1e-8f) d.y = Mathf.Clamp(d.y, -hzd * (t < 2f + tB ? 0.7f : 0.35f), hzd * 0.7f);   // 俯仰封顶：升降时身子基本平着（不会一头扎下来）
+                            var side = Quaternion.Euler(0, 90, 0); float kc = Mathf.SmoothStep(0, 1, (t - 2f - tB) / 1.3f);
+                            var want = d.sqrMagnitude > 1e-8f && hzd > 1e-4f ? Quaternion.Slerp(Quaternion.LookRotation(d, Vector3.up), side, kc) : side;   // 落下那 1.5 s 边降边慢慢转成侧身，到位时正好是展示朝向
+                            var rPrev = landing.baseRot; landing.baseRot = Quaternion.Slerp(landing.baseRot, want, 1 - Mathf.Exp(-dt * (t < 2.3f + tB ? (whale ? 2.2f : 3.5f) : 3f)));
+                            landing.baseRot = Quaternion.RotateTowards(rPrev, landing.baseRot, (whale ? 80f : eel ? 160f : 120f) * dt);   // 转身限速（不会一下子掉头）
+                            var f1 = landing.baseRot * Vector3.forward; var ha = new Vector3(f0.x, 0, f0.z); var hb = new Vector3(f1.x, 0, f1.z);
+                            m.turn = t < 2.3f + tB && ha.sqrMagnitude > 1e-6f && hb.sqrMagnitude > 1e-6f ? Mathf.Clamp(Vector3.SignedAngle(ha, hb, Vector3.up) / Mathf.Max(dt, 1e-4f) / 150f, -0.6f, 0.6f) : 0;
+                            m.root.rotation = landing.baseRot;
+                            m.flop = Mathf.MoveTowards(m.flop, 0, dt); m.hopScale = 0;
+                            m.amp = whale ? 0.55f : eel ? 1.1f : 0.8f; m.freq = whale ? 2.2f : eel ? 7f : 4.5f;
+                            if (eel) { m.turn = Mathf.Lerp(m.turn, Mathf.Sin((u - 0.3f) / 0.42f * Mathf.PI * 4 + 1.2f) * 0.6f, win); if (u > 0.8f && u < 0.86f) { m.turn = 0; m.amp = 0.2f; } }   // 盘成 S 形游，再一下绷直
+                            if (whale && t < 2.3f + tB) { float roll = Mathf.SmoothStep(0, 1, (u - 0.32f) / 0.38f) * 360f; m.root.rotation *= Quaternion.AngleAxis(roll, Vector3.forward); if (u > 0.76f && !landing.slapped) { landing.slapped = true; m.Kick(14f, Mathf.PI * 0.5f); app.fx.Sparkle(pos - m.root.forward * size * 0.45f, 1.6f); app.sfx.Play("splash", pos, 0.5f, 0.6f); } }   // 慢慢翻个身，抬尾拍一下
+                            if (!eel && !whale && t < 2.3f + tB) m.root.rotation = Quaternion.AngleAxis(Mathf.Sin((u - 0.3f) / 0.42f * Mathf.PI * 4) * 24f * win, Vector3.up) * m.root.rotation;   // 灯笼巨鮟：头左右晃两下
+                        }
+                        if (t < 2f && Random.value < dt * 60) app.fx.Drop(new Vector3(target.x + Random.Range(-.25f, .25f), wy + Random.value * 0.4f, z0 + Random.Range(-.2f, .2f)), size);
+                        if (t > 2f && t < 3.2f && Random.value < dt * 30) app.fx.Drop(pos + Random.insideUnitSphere * size * 0.3f, size);   // 离水时一路往下滴
                     }
                     else
                     {
@@ -136,7 +196,7 @@ namespace AbyssAngler
                 var f = Defs.FISH_BY_ID[fi.id]; var s = fi.swim; var m = For(fi); alive.Add(uid); Twin(fi, m, false);
                 m.SetSize(f.legend ? Mathf.Lerp(FishLook.ShowSize(f, fi.len), FishLook.RoomSize(f, fi.len), AA.Ease(s.grow)) : FishLook.RoomSize(f, fi.len) * Mathf.Min(1, 0.6f + s.grow * 0.4f));
                 m.root.position = s.pos; float sp = new Vector2(s.vel.x, s.vel.z).magnitude;
-                if (sp > 0.01f) { var d = new Vector3(s.vel.x, Mathf.Clamp(s.vel.y, -sp * 0.4f, sp * 0.4f), s.vel.z); m.Face(d, 4f, dt); }   // 逻辑里已经是顺滑的弧线，这里跟得紧一点（不会横着滑）
+                if (sp > 0.01f) { var d = new Vector3(s.vel.x, Mathf.Clamp(s.vel.y, -sp * 0.4f, sp * 0.4f), s.vel.z); m.Face(d, 4f, dt, f.legend ? 50f : 110f); }   // 逻辑里已经是顺滑的弧线，这里跟得紧一点（不会横着滑）
                 // 11-27 用户：空中的鱼别夸张扭、抬头别变形 → 进房间后扑腾慢慢停下（从手里放出来时还带着“捏尾巴甩头”的设置），只留左右摆尾
                 m.flop = Mathf.MoveTowards(m.flop, 0, dt * 1.2f); m.flopPivot = Mathf.MoveTowards(m.flopPivot, 0.38f, dt); m.planeMin = m.planeMax = 0; m.hopScale = 0;
                 m.amp = 0.75f + sp * 1.0f; m.freq = 6f + sp * 12f; Dry(uid, m, dt); m.Tick(dt);

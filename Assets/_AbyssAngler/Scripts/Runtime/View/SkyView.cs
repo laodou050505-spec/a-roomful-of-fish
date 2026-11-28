@@ -14,7 +14,7 @@ namespace AbyssAngler
 
         float wetS, fogS, stormS;
         /// <summary>自检截图用：天气立刻到位（平时是慢慢变的）</summary>
-        static readonly int IdClock = Shader.PropertyToID("_Clock"), IdWet = Shader.PropertyToID("_Wet"), IdFlash = Shader.PropertyToID("_Flash");
+        static readonly int IdMoonK = Shader.PropertyToID("_AAMoonK"), IdClock = Shader.PropertyToID("_Clock"), IdWet = Shader.PropertyToID("_Wet"), IdFlash = Shader.PropertyToID("_Flash");
         public void Snap() { env = app.game.envelop; clockShown = app.Clock; glob.skyClock = clockShown; var w = app.game.weather; wetS = w is "rain" or "thunder" ? 1 : 0; fogS = w == "fog" ? 1 : 0; stormS = w == "thunder" ? 1 : 0; Shader.SetGlobalFloat("_AAFog", fogS); Shader.SetGlobalFloat("_AAStorm", stormS); Shader.SetGlobalFloat("_AAWet", wetS);   /* 11-28：边缘的云堤也跟着天气变（雨天不再是一道亮白的云） */ glob.skyWet = wetS; glob.BakeSkyNow(); }
         public bool HasWindow => windowMats.Count >= 2;   // 自检：头显天窗的材质拿到了没有（拿不到 = 头显里天空不会包裹）
         public void Init(AAApp a)
@@ -46,6 +46,7 @@ namespace AbyssAngler
             var A = Keys[k]; var B = Keys[k + 1]; float f = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(A.t, B.t, clock));
             var col = Color.Lerp(A.c, B.c, f); float inten = Mathf.Lerp(A.i, B.i, f), elev = Mathf.Lerp(A.elev, B.elev, f); var amb = Color.Lerp(A.amb, B.amb, f); float ai = Mathf.Lerp(A.ai, B.ai, f);
             var grey = new Color(0.86f, 0.88f, 0.92f); col = Color.Lerp(col, grey, wet * 0.45f + fog * 0.25f); inten *= 1 - 0.22f * wet - 0.1f * fog; amb = Color.Lerp(amb, grey, wet * 0.3f);
+            inten *= app.lightDim; ai *= Mathf.Lerp(1, app.lightDim, 0.7f);   // 11-28：灯笼巨鮟出水时灯光暗下去
             sun.color = col; sun.intensity = inten;
             var e = sunBase.eulerAngles; sun.transform.rotation = Quaternion.Euler(elev, e.y, 0);
             var sh = shBase; sh *= ai; for (int c = 0; c < 3; c++) { float m = c == 0 ? amb.r : c == 1 ? amb.g : amb.b; for (int i = 0; i < 9; i++) sh[c, i] *= m; } RenderSettings.ambientProbe = sh;
@@ -56,14 +57,14 @@ namespace AbyssAngler
 
         public void Tick(float dt)
         {
-            var g = app.game; bool opening = g.phase is "title" or "intro"; float envT = opening ? 0 : g.envelop; env = Mathf.MoveTowards(env, envT, dt * (envT > env ? Mathf.Max(0.022f, (envT - env) * 0.3f) : 0.6f));   // 11-28：天空一点点往外长（一条鱼约 4 秒长完）；读档回来差得多时快一点
+            var g = app.game; bool opening = g.phase is "title" or "intro"; float envT = opening ? 0 : g.envelop; env = Mathf.MoveTowards(env, envT, dt * (envT > env ? Mathf.Max(g.festival ? 0.07f : 0.022f, (envT - env) * 0.3f) : 0.6f));   /* 满堂祭：约 10 秒退开 */   // 11-28：天空一点点往外长（一条鱼约 4 秒长完）；读档回来差得多时快一点
             glob.envelop = env; glob.night = app.Night;
             wetS = Mathf.MoveTowards(wetS, g.weather is "rain" or "thunder" ? 1 : 0, dt * 0.15f); fogS = Mathf.MoveTowards(fogS, g.weather == "fog" ? 1 : 0, dt * 0.15f); stormS = Mathf.MoveTowards(stormS, g.weather == "thunder" ? 1 : 0, dt * 0.15f);   // 换天气是慢慢变的（约 7 秒）
             float wet = wetS, fog = fogS; Shader.SetGlobalFloat("_AAFog", fogS); Shader.SetGlobalFloat("_AAStorm", stormS); Shader.SetGlobalFloat("_AAWet", wetS);   /* 11-28：边缘的云堤也跟着天气变（雨天不再是一道亮白的云） */
-            float dusk = Mathf.Max(0, 1 - Mathf.Abs(app.Clock - 2.5f) / 0.8f), night = app.Night;
+            float dusk = Mathf.Max(0, 1 - Mathf.Abs(app.ViewClock - 2.5f) / 0.8f), night = app.Night; Shader.SetGlobalFloat(IdMoonK, app.moonK);
             var top = Color.Lerp(FishLook.Hex(0x2a8aa0), FishLook.Hex(0x6a7a6a), dusk * 0.4f); top = Color.Lerp(top, FishLook.Hex(0x0a1a3a), night * 0.85f); top = Color.Lerp(top, FishLook.Hex(0x5a7080), fog * 0.5f) * (1 - 0.2f * wet);
             glob.fogTop = top; glob.fogDeep = Color.Lerp(FishLook.Hex(0x031220), FishLook.Hex(0x01040a), night); glob.visibility = (1 - 0.35f * night) * (g.invLamp && night > 0.5f ? 1.6f : 1) * (fog > 0 ? 0.75f : 1); glob.Push();
-            clockShown = AA.Damp(clockShown, opening ? 0.4f : app.Clock, 0.8f, dt);
+            clockShown = AA.Damp(clockShown, opening ? 0.4f : app.ViewClock, 0.8f, dt);
             TickLight(clockShown, wet, fog);
             glob.skyClock = clockShown; glob.skyWet = wet;   // 天空全景图按这两个烘
             if (skyMat) { skyMat.SetFloat(IdClock, clockShown); skyMat.SetFloat(IdWet, wet); skyMat.SetFloat(IdFlash, g.flash); }

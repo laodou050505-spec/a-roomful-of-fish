@@ -66,7 +66,7 @@ namespace AbyssAngler
         };
         void TickIntro(float dt)
         {
-            var R = g.rod; bool calm = g.phase == "play" && !g.dawnWait && R.state is "empty" or "sinking" or "stopped";
+            var R = g.rod; bool calm = g.phase == "play" && !g.dawnWait && !g.festival && R.state is "empty" or "sinking" or "stopped";   // 满堂祭时不插功能介绍
             bool showing = R.state == "show";
             if (Intro != null && g.WasUsed(Intro)) { Intro = null; changes++; }
             if (Intro != null) { introT += dt; bool ok = Intro == "room" ? showing : calm; if (!ok || introT > 40f) { introRest[Intro] = g.time + 120f; Intro = null; changes++; } return; }

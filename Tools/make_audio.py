@@ -97,3 +97,15 @@ print('done', len(list(OUT.glob('*.wav'))))
 _r = np.random.default_rng(1125)
 def _slap(d=0.09): n = int(SR * d); return bp(_r.standard_normal(n), 700, 4200) * env(n, 0.0008, 9)
 save('flop', mix((0, _slap()), (0, tone(150, .12, .7, a=.001, curve=7) * .7), (.012, _slap(.05) * .45), (.07, plop(2.3) * .18)), .7)
+
+# 11-28 传说 / 满堂祭：单独的随机数，不影响上面已有声音
+_q = np.random.default_rng(1128)
+def _crack(d):   # 一下电火花：极短的高频噪声脉冲
+    n = int(SR * d); return bp(_q.standard_normal(n), 2500, 9000) * env(n, 0.0004, 14)
+# 雷鳗身边的噼啪：几下不规则的细小电火花 + 一点嗡声（音量小，不刺耳）
+save('zap', mix(*[(o, _crack(_q.uniform(.012, .03)) * _q.uniform(.4, 1)) for o in np.sort(_q.uniform(0, .32, 7))], (0, tone(118, .38, 1.0, a=.01, curve=3, harm=(1, .3, .15)) * .12)), .45)
+# 花火：远处一声软软的“噗”+ 散开的沙沙（不响亮、不吓人）
+save('pop', mix((0, tone(170, .25, .6, a=.002, curve=6) * .6), (0, noise(.12, 300, 1200) * .5), (.05, noise(1.1, 3000, 8000, curve=4, a=.05) * .25)), .5)
+# 满堂祭小调：箏的上行音阶 + 收尾和弦（都节，明亮一点），约 6 秒
+_fest = [(i * .22, pluck(deg(5 + k), 2.6, .65) * (.9 if i < 8 else 1)) for i, k in enumerate([0, 1, 2, 3, 4, 5, 6, 7])] + [(1.9 + j * .03, pluck(deg(10 + k), 4.0, .6) * .8) for j, k in enumerate([0, 2, 3, 5])]
+save('fest', reverb(mix(*_fest), .3), .55)

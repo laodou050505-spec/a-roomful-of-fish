@@ -43,10 +43,12 @@ namespace AbyssAngler
             phase = Random.value * 10;
         }
         public void SetSize(float metres) => root.localScale = Vector3.one * (metres / baseLen);
-        public void Face(Vector3 dir, float rate = 99, float dt = 1)
+        /// <param name="maxDeg">每秒最多转多少度（11-28 用户：鱼转身不能一下子掉过头 —— 真鱼是顺着身子划弧线慢慢转；大鱼传更小的值）</param>
+        public void Face(Vector3 dir, float rate = 99, float dt = 1, float maxDeg = 140f)
         {
-            if (dir.sqrMagnitude < 1e-6f) return; var f0 = root.forward; var q = Quaternion.LookRotation(dir, Vector3.up);
-            root.rotation = rate > 50 ? q : Quaternion.Slerp(root.rotation, q, 1 - Mathf.Exp(-rate * dt));
+            if (dir.sqrMagnitude < 1e-6f) return; var f0 = root.forward; var q = Quaternion.LookRotation(dir, Vector3.up); var r0 = root.rotation;
+            root.rotation = rate > 50 ? q : Quaternion.Slerp(r0, q, 1 - Mathf.Exp(-rate * dt));
+            if (rate <= 50) root.rotation = Quaternion.RotateTowards(r0, root.rotation, maxDeg * dt);
             // 转弯带身子：偏航角速度 → 身体弯向转弯内侧（每秒转 90° ≈ 弯 0.6）
             var a = new Vector3(f0.x, 0, f0.z); var b = new Vector3(root.forward.x, 0, root.forward.z);
             if (a.sqrMagnitude > 1e-6f && b.sqrMagnitude > 1e-6f && dt > 1e-4f) turn = Vector3.SignedAngle(a, b, Vector3.up) / dt / 150f;
@@ -92,6 +94,8 @@ namespace AbyssAngler
             plane = Mathf.Lerp(plane, planeTo, 1 - Mathf.Exp(-dt * 10)); tailK = Mathf.Max(0, tailK - dt * 1.4f); tailPh += dt * (7f + 9f * tailK);
         }
 
+        /// <summary>立刻甩一下（演出用：月鲸翻身后抬尾拍一下）。plane：0 左右甩、π/2 上下拱背</summary>
+        public void Kick(float strength, float planeRad) { plane = planeTo = planeRad; bendV += strength; tailK = 1; kickT = 1.2f; burstLeft = 0; Kicked = true; }
         public void Tick(float dt)
         {
             TickFlop(dt); phase += dt * freq; turnS = Mathf.Lerp(turnS, Mathf.Clamp(turn, -0.6f, 0.6f), 1 - Mathf.Exp(-dt * 6f));

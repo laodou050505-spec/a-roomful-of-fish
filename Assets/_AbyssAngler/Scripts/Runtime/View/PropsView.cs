@@ -369,7 +369,7 @@ namespace AbyssAngler
             bool catLook = It.Looked("cat"); foreach (var h in It.hands) if (h.hover != null && h.hover.kind == "cat") catLook = true; if (catLook && !catLookPrev && nodT <= 0) nodT = 0.6f; catLookPrev = catLook;   // 11-28：看着 / 手伸近猫掌柜 → 它点一下头（看得到能捏）
             nodT = Mathf.Max(0, nodT - dt); waveT = Mathf.Max(0, waveT - dt); if (cat) cat.localRotation = Quaternion.Euler(Mathf.Sin(nodT * 14) * 7 * (nodT / 0.9f), 90, Mathf.Sin(waveT * 12) * 5 * Mathf.Min(1, waveT));
             // 灯：白天不亮（11-24 待办），黄昏渐亮，夜里全亮
-            float lit = G.phase is "play" or "dayEnd" ? Mathf.Clamp01((G.Clock - 2.1f) / 0.8f) : G.phase == "title" ? 0.15f : 0;
+            float lit = (G.phase is "play" or "dayEnd" ? Mathf.Clamp01((app.ViewClock - 2.1f) / 0.8f) : G.phase == "title" ? 0.15f : 0) * Mathf.Lerp(0.2f, 1, Mathf.InverseLerp(0.25f, 1, app.lightDim));   // 11-28：跟画面时刻走；灯笼巨鮟出水时灯笼也暗下去
             foreach (var l in lanternLights) l.intensity = (l.name == "Glow" ? 0.95f : 0.5f) * lit; Shader.SetGlobalFloat("_AALamp", lit);
             if (lanternMat || toroMat) { lanternMat?.SetFloat("_LampEmis", lit); toroMat?.SetFloat("_LampEmis", lit); }
             // 鹿威し

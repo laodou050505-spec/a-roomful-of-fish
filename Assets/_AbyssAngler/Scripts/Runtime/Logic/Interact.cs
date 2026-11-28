@@ -180,6 +180,11 @@ namespace AbyssAngler
                 foreach (var (k, at) in opts) { float d = Vector3.Distance(p, at); if (d < bd) { bd = d; best = k; } }
                 return best != null ? new PickTarget { kind = best } : null;
             }
+            if (g.festival)   // 11-28 满堂祭：只认最后那张长卷（捏一下收起），别的都不能碰
+            {
+                if (g.festivalCardAt.HasValue && Vector3.Distance(p, g.festivalCardAt.Value) < 0.32f) return new PickTarget { kind = "festCard" };
+                return null;
+            }
             if (g.phase == "dayEnd")
             {
                 if (Vector3.Distance(p, L.showSign) < 0.25f || Vector3.Distance(p, L.show) < 0.3f)
@@ -263,7 +268,7 @@ namespace AbyssAngler
             return best;
         }
         public const float GazeReach = 0.42f;
-        static readonly HashSet<string> GazeKinds = new() { "item", "bait", "basketFish", "fish", "clock", "teru", "cat", "catBack", "catTitle", "catQuit", "globe", "nextDay", "start", "settings", "quit" };
+        static readonly HashSet<string> GazeKinds = new() { "festCard", "item", "bait", "basketFish", "fish", "clock", "teru", "cat", "catBack", "catTitle", "catQuit", "globe", "nextDay", "start", "settings", "quit" };
         /// <summary>“看着它捏”能不能抓：这类东西可以、手离它不超过 GazeReach</summary>
         bool GazeOk(PickTarget t, Vector3 hand, out Vector3 at)
         {
@@ -292,6 +297,7 @@ namespace AbyssAngler
                 case "settings": return L.menuSettings;
                 case "quit": return L.menuQuit;
                 case "page": return L.book;
+                case "festCard": return g.festivalCardAt;
                 case "lang": return L.menuLang;
             }
             return null;
@@ -308,6 +314,8 @@ namespace AbyssAngler
             if (t == null) return;
             switch (t.kind)
             {
+                case "festCard":
+                    g.festivalCardAt = null; g.Emit("button"); g.Emit("festCardDone"); break;
                 case "start":
                     menuSettings = false; g.Begin(g.HasSave()); g.Emit("button"); break;
                 case "settings":

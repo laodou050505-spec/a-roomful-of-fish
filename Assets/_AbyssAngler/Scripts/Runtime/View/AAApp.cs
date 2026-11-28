@@ -18,10 +18,14 @@ namespace AbyssAngler
 
         [System.NonSerialized] public Game game; [System.NonSerialized] public Interaction interaction; [System.NonSerialized] public HandFrame frame;
         [System.NonSerialized] public PondView pond; [System.NonSerialized] public RodView rod; [System.NonSerialized] public FishShowView show; [System.NonSerialized] public PropsView props; [System.NonSerialized] public CoverView cover; [System.NonSerialized] public UIView ui; [System.NonSerialized] public Fx fx; [System.NonSerialized] public Sfx sfx; [System.NonSerialized] public SkyView sky; [System.NonSerialized] public HandsView hands; [System.NonSerialized] public TutorialView tutorial; [System.NonSerialized] public AmbientView ambient; [System.NonSerialized] public DawnView dawn; [System.NonSerialized] public TeruView teru; [System.NonSerialized] public CatMenuView catMenu; [System.NonSerialized] public BoardClockView clock; [System.NonSerialized] public PondRipples ripples;
-        [System.NonSerialized] public GazeCueView gazeCue; [System.NonSerialized] public DeskSim desk; [System.NonSerialized] public PicoHands pico; [System.NonSerialized] public MRRig mr; public Bot bot;
+        [System.NonSerialized] public GazeCueView gazeCue; [System.NonSerialized] public LegendView legend; [System.NonSerialized] public FestivalView festival; [System.NonSerialized] public DeskSim desk; [System.NonSerialized] public PicoHands pico; [System.NonSerialized] public MRRig mr; public Bot bot;
         public bool Headset => MRRig.XRMode;   // 打包出来一律当头显（原来按“这一刻 XR 有没有起来”判断，起得晚就会把编辑器的假房间显示在头显里）
         public float Clock => game.phase is "title" or "intro" ? 0.4f : game.Clock;
-        public float Night => Mathf.Clamp01((Clock - 2.6f) / 0.7f);
+        // ── 11-28 演出用的“气氛”：传说出水 / 满堂祭临时改天色、压暗灯光、放大月亮、引萤火虫（LegendView / FestivalView 写，结束时淡回去）──
+        [System.NonSerialized] public float moodClock = 3.5f, moodClockK, lightDim = 1, moonK; [System.NonSerialized] public Vector3? fireflyLure;
+        /// <summary>画面上看到的时刻（天色 / 灯光 / 萤火虫按它；告示板的钟、玩法计时仍按真实时刻）</summary>
+        public float ViewClock => Mathf.Lerp(Clock, moodClock, moodClockK);
+        public float Night => Mathf.Clamp01((ViewClock - 2.6f) / 0.7f);
 
         void Start() => StartCoroutine(Prewarm.Run(this));   // 11-28 头显加固：封面出现前把所有材质 / 模型 / 特效先画一帧（防第一次出现时卡顿）
         void Awake()
@@ -33,8 +37,8 @@ namespace AbyssAngler
             T Add<T>(string n) where T : Component { var go = new GameObject(n); go.transform.SetParent(transform, false); return go.AddComponent<T>(); }
             mr = gameObject.AddComponent<MRRig>(); mr.headY = game.L.headY; mr.Init(cam, origin);   // 透视 / 头部追踪 / 地面原点 / 对准（照《摘星》真机验证过的那套）
             pico = Add<PicoHands>("PicoHands"); pico.cam = cam; pico.origin = origin; desk = Add<DeskSim>("DeskSim"); desk.cam = cam; desk.app = this; desk.body = new Vector3(0, game.L.headY, 0);
-            ripples = FindFirstObjectByType<PondRipples>(); fx = Add<Fx>("Fx"); sfx = Add<Sfx>("Sfx"); pond = Add<PondView>("PondView"); rod = Add<RodView>("RodView"); show = Add<FishShowView>("FishShow"); props = Add<PropsView>("Props"); ui = Add<UIView>("UI"); cover = Add<CoverView>("CoverView"); sky = Add<SkyView>("SkyView"); hands = Add<HandsView>("Hands"); tutorial = Add<TutorialView>("Tutorial"); ambient = Add<AmbientView>("Ambient"); dawn = Add<DawnView>("Dawn"); teru = Add<TeruView>("TeruView"); catMenu = Add<CatMenuView>("CatMenu"); clock = Add<BoardClockView>("BoardClock"); gazeCue = Add<GazeCueView>("GazeCue");
-            fx.Init(this); sfx.Init(this); pond.Init(this); rod.Init(this); show.Init(this); props.Init(this); ui.Init(this); cover.Init(this); sky.Init(this); hands.Init(this); tutorial.Init(this); ambient.Init(this); dawn.Init(this); teru.Init(this); catMenu.Init(this); clock.Init(this); gazeCue.Init(this);
+            ripples = FindFirstObjectByType<PondRipples>(); fx = Add<Fx>("Fx"); sfx = Add<Sfx>("Sfx"); pond = Add<PondView>("PondView"); rod = Add<RodView>("RodView"); show = Add<FishShowView>("FishShow"); props = Add<PropsView>("Props"); ui = Add<UIView>("UI"); cover = Add<CoverView>("CoverView"); sky = Add<SkyView>("SkyView"); hands = Add<HandsView>("Hands"); tutorial = Add<TutorialView>("Tutorial"); ambient = Add<AmbientView>("Ambient"); dawn = Add<DawnView>("Dawn"); teru = Add<TeruView>("TeruView"); catMenu = Add<CatMenuView>("CatMenu"); clock = Add<BoardClockView>("BoardClock"); gazeCue = Add<GazeCueView>("GazeCue"); legend = Add<LegendView>("Legend"); festival = Add<FestivalView>("Festival");
+            fx.Init(this); sfx.Init(this); pond.Init(this); rod.Init(this); show.Init(this); props.Init(this); ui.Init(this); cover.Init(this); sky.Init(this); hands.Init(this); tutorial.Init(this); ambient.Init(this); dawn.Init(this); teru.Init(this); catMenu.Init(this); clock.Init(this); gazeCue.Init(this); legend.Init(this); festival.Init(this);
             if (Headset) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0, 0, 0, 0); desk.enabled = false; }
             if (auto) bot = new Bot(game, "skilled", 3);
         }
@@ -55,7 +59,7 @@ namespace AbyssAngler
             Begin("AA.Pond"); pond.Tick(dt); End(); Begin("AA.Rod"); rod.Tick(dt); End(); Begin("AA.Show"); show.Tick(dt); End(); Begin("AA.Props"); props.Tick(dt); End();
             Begin("AA.UI"); ui.Tick(dt); End(); Begin("AA.Cover"); cover.Tick(dt); End(); Begin("AA.Sky"); sky.Tick(dt); End(); Begin("AA.Fx"); fx.Tick(dt); sfx.Tick(dt); End();
             Begin("AA.Hands"); hands.Tick(); End(); Begin("AA.Tutorial"); tutorial.Tick(dt); End(); Begin("AA.Ambient"); ambient.Tick(dt); End();
-            Begin("AA.Misc"); dawn.Tick(dt); teru.Tick(dt); catMenu.Tick(dt); clock.Tick(dt); gazeCue.Tick(dt); End();
+            Begin("AA.Misc"); dawn.Tick(dt); teru.Tick(dt); catMenu.Tick(dt); clock.Tick(dt); gazeCue.Tick(dt); End(); Begin("AA.Legend"); legend.Tick(dt); festival.Tick(dt); End();
         }
 
         static void Begin(string n) => UnityEngine.Profiling.Profiler.BeginSample(n);
@@ -78,7 +82,7 @@ namespace AbyssAngler
                 case "cast": { var at = (Vector3)e.data["at"]; ripples.Add(at, 0.9f); fx.Spray(at, 0.25f); break; }
                 case "landing": if ((bool)e.data["isNew"]) StartCoroutine(Later(1.2f, () => fx.Sparkle(game.ShowPos(), (bool)e.data["legend"] ? 2 : 1))); break;
             }
-            show.OnEvent(e); props.OnEvent(e); ui.OnEvent(e); cover.OnEvent(e); sfx.OnEvent(e);
+            legend.OnEvent(e); festival.OnEvent(e); show.OnEvent(e); props.OnEvent(e); ui.OnEvent(e); cover.OnEvent(e); sfx.OnEvent(e);
         }
         System.Collections.IEnumerator Later(float t, System.Action a) { yield return new WaitForSeconds(t); a(); }
     }

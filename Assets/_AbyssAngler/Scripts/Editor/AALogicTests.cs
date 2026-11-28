@@ -173,6 +173,8 @@ namespace AbyssAngler.EditorTools
                 ("看着它捏：一臂之外的货品 / 钟 手到 0.42 m 内能抓，再远不抓；近处照旧按手的位置", Test31_GazeGrab),
                 ("教学交差：委托的鱼放进了鱼篓 → 留在交差这一步提示拿出来，不重钓；卖掉了才重钓", Test32_TutDeliverBasket),
                 ("订单箱判定够大：箱口上方 30 cm、偏 15 cm 松手也进箱；看着箱子、手 35 cm 外松手也进；离远了不进", Test33_OrderBoxDrop),
+                ("翻译表没有重复键（重复会让整张表初始化失败、游戏起不来 —— 11-28 踩过）", Test35_LocKeys),
+                ("称号五档按收集种数；天亮挂轴写称号、升级那天标出来；23 种全齐 → 满堂祭（期间天不走、不能抛竿、天空全开），演完记进存档、之后照样能钓", Test34_TitleFestival),
             };
 
             foreach (var (name, fn) in tests)
@@ -846,6 +848,33 @@ namespace AbyssAngler.EditorTools
             r.StartPlay(true); r.gazeAt = L.orderBox + Vector3.up * 0.05f; r.Run(0.1f);
             var toMe = (new Vector3(0, L.orderBox.y, 0) - L.orderBox).normalized;
             Assert.Equal(it.DropTarget(L.orderBox + toMe * 0.35f + Vector3.up * 0.1f), "order", "看着箱子、手 35 cm 内松手应进箱");
+        }
+
+        static void Test34_TitleFestival()
+        {
+            Assert.Equal(Game.TitleIdx(0), 0); Assert.Equal(Game.TitleIdx(4), 0); Assert.Equal(Game.TitleIdx(5), 1); Assert.Equal(Game.TitleIdx(16), 2); Assert.Equal(Game.TitleIdx(17), 3); Assert.Equal(Game.TitleIdx(23), 4);
+            var st = new DictStorage(); var g = new Game(5, st); g.Begin(); g.StartDay(); g.tut = "done";
+            for (int i = 0; i < 6; i++) g.dex[FISH[i].id] = new DexEntry { count = 1 };
+            g.EndDay(); var de = g.DrainEvents().First(e => e.type == "dayEnd");
+            Assert.Equal((string)de.data["title"], "池边常客", "6 种 = 池边常客"); Assert.Ok((bool)de.data["titleUp"], "第一次升级要标出来");
+            g.NextDay(); g.EndDay(); de = g.DrainEvents().First(e => e.type == "dayEnd"); Assert.Ok(!(bool)de.data["titleUp"], "没再升级就不标");
+            g.NextDay(); g.tut = "done";
+            foreach (var f in FISH) g.dex[f.id] = new DexEntry { count = 1 };
+            Assert.Ok(g.AllDex && g.FestivalPending, "23 种全齐 → 等着演满堂祭");
+            g.BeginFestival(); Assert.Ok(g.festival && !g.ClockRunning && !g.CanAttach, "满堂祭期间天不走、不能抛竿");
+            Assert.Equal(g.envelop, 1f, "满堂祭时天空全开");
+            g.EndFestival(); Assert.Ok(!g.festival && g.festivalDone && !g.FestivalPending, "演完不再演");
+            Assert.Ok(g.CanAttach, "之后照样能钓");
+            var g2 = new Game(5, st); Assert.Ok(g2.Load() && g2.festivalDone && g2.envelop >= 0.999f, "读档后满堂祭已演过、天空保持全开");
+        }
+
+        static void Test35_LocKeys()
+        {
+            var src = System.IO.File.ReadAllText("Assets/_AbyssAngler/Scripts/Runtime/Logic/Loc.cs");
+            var keys = System.Text.RegularExpressions.Regex.Matches(src, "\\{\"((?:[^\"\\\\]|\\\\.)*)\",\\s*\"").Select(m => m.Groups[1].Value).ToList();
+            var dup = keys.GroupBy(k => k).Where(gp => gp.Count() > 1).Select(gp => gp.Key).ToList();
+            Assert.Ok(dup.Count == 0, "翻译表重复键：" + string.Join("、", dup));
+            Assert.Ok(Loc.T("鱼满堂") != null, "翻译表能初始化");
         }
 
         // ══ 测试 18 ══

@@ -164,6 +164,23 @@ namespace AbyssAngler
         public float nextThunder;
         public int? lastThunder;
         public bool won, finalShown;
+        // ── 11-28 称号（按收集种数五档）+ 满堂祭（23 种全齐）──
+        public static readonly int[] TITLE_AT = { 0, 5, 11, 17, 23 };
+        public static readonly string[] TITLES = { "初来乍到", "池边常客", "钓鱼好手", "深水名手", "满堂主人" };
+        public static int TitleIdx(int species) { int k = 0; for (int i = 0; i < TITLE_AT.Length; i++) if (species >= TITLE_AT[i]) k = i; return k; }
+        public string Title => TITLES[TitleIdx(dex.Count)];
+        /// <summary>天亮挂轴上一次写的称号档（升级那天挂轴特别提一句）</summary>
+        public int titleShown;
+        public bool AllDex => dex.Count >= FISH.Length;
+        /// <summary>满堂祭：23 种全齐后（手头没事时）演一次；演过记在存档里</summary>
+        public bool festivalDone;
+        public bool FestivalPending => AllDex && !festivalDone;
+        /// <summary>满堂祭进行中（表现层开始 / 结束）：天不走、不能抛竿、房间里的鱼由表现层带着游</summary>
+        public bool festival;
+        /// <summary>满堂祭最后垂下的金边长卷在哪（表现层写；null = 还没垂下 / 已收起）。捏它 = 收起，演出收尾</summary>
+        public Vector3? festivalCardAt;
+        public void BeginFestival() { festival = true; Emit("festival"); UpdateEnvelop(); }
+        public void EndFestival() { festival = false; festivalDone = true; Save(); Emit("festivalEnd"); }
         public List<GameEvent> events = new();
         public HashSet<string> hints = new();
         // 第一天玩中学（步骤由 Tutorial.cs 推进）：从封面开新游戏才有；"done" = 没有教学
@@ -203,7 +220,7 @@ namespace AbyssAngler
             total = new TotalStats();
             lastBuy = null;
             flash = 0f; nextThunder = 0f; lastThunder = null; nextWeather = null; wished = false; dawnWait = false;
-            won = false; finalShown = false;
+            won = false; finalShown = false; titleShown = 0; festivalDone = false; festival = false;
             events = new(); hints = new(); bookPage = 0; tut = "done";
         }
 
@@ -226,7 +243,7 @@ namespace AbyssAngler
         public float Clock => dayT / TIME_LEN;
         public float LineLen => LINE_LEN[invLen];
         public float LineStr => LINE_STR[invStr];
-        public bool ClockRunning => phase == "play" && !InTut && System.Array.IndexOf(new string[]{"fight","landing","show"}, rod.state) < 0;   // 教学时天不走
+        public bool ClockRunning => phase == "play" && !InTut && !festival && System.Array.IndexOf(new string[]{"fight","landing","show"}, rod.state) < 0;   // 教学时天不走
 
         public Vector3 ShowPos()
         {
@@ -304,14 +321,18 @@ namespace AbyssAngler
         public bool dawnWait; float dawnT, dawnReelT; public const float DawnLead = 2.4f;
         /// <summary>手里拿着东西（表现层每帧写；逻辑测试里没有手 → false）</summary>
         public bool Busy;
+        /// <summary>传说出水展示的时长：破水 2 s → 头顶绕一大圈（含专属动作）4 s → 落到面前 1.5 s</summary>
+        /// <summary>传说出水绕圈要几秒（11-28 用户：鱼转身别一下子掉头 → 大鱼绕得慢，月鲸最慢）</summary>
+        public static float LegendCircleT(string id) => id == "moonwhale" ? 7.5f : id == "thundereel" ? 5.5f : 6.5f;
+        /// <summary>传说出水全程：破水 2 s + 绕圈 + 落到面前 1.5 s</summary>
+        public float LegendLandT => 3.5f + LegendCircleT(rod.showUid.HasValue && fishes.TryGetValue(rod.showUid.Value, out var lfi) ? lfi.id : "");
         public float DawnK => dawnWait ? Mathf.Clamp01(dawnT / DawnLead) : 0;
 
         public void EndDay()
         {
             phase = "dayEnd"; phaseT = 0f; dawnWait = false; Forecast();
-            bool final = won && !finalShown;
-            if (final) finalShown = true;
-            Emit("dayEnd", new(){{"day",day},{"stats",dayStats},{"final",final},{"rating",final?Rating():null}});
+            int ti = TitleIdx(dex.Count); bool up = ti > titleShown; titleShown = ti;   // 11-28：结局挂轴并进满堂祭；天亮挂轴写当前称号，升级那天提一句
+            Emit("dayEnd", new(){{"day",day},{"stats",dayStats},{"final",false},{"rating",null},{"title",TITLES[ti]},{"titleUp",up}});
             Save();
         }
 
@@ -352,7 +373,7 @@ namespace AbyssAngler
                 {"inv", new Dictionary<string,object>{{"baits",baitSnap},{"len",invLen},{"str",invStr},{"lamp",invLamp},{"float_",invFloat}}},
                 {"dex",dex.ToDictionary(kv => kv.Key, kv => (object)new Dictionary<string,object>{{"count",kv.Value.count},{"maxLen",kv.Value.maxLen},{"conds",kv.Value.conds.ToList()}})},
                 {"legends",legends.ToList()},{"fish",fishList},
-                {"envelop",envelop},{"total",new Dictionary<string,object>{{"coins",total.coins},{"caught",total.caught},{"orders",total.orders},{"broke",total.broke},{"missed",total.missed}}},{"won",won},{"finalShown",finalShown},
+                {"envelop",envelop},{"total",new Dictionary<string,object>{{"coins",total.coins},{"caught",total.caught},{"orders",total.orders},{"broke",total.broke},{"missed",total.missed}}},{"won",won},{"finalShown",finalShown},{"titleShown",titleShown},{"festivalDone",festivalDone},
                 {"lastThunder",lastThunder??0},{"hints",hints.ToList()},{"nextWeather",nextWeather??""},{"wished",wished}
             };
         }
@@ -366,7 +387,7 @@ namespace AbyssAngler
         {
             var s = storage == null ? null : D(storage.Get("aa.save"));
             if (s == null || !s.TryGetValue("v", out var ver) || I(ver) != 1) return false;
-            day = I(s["day"]); coins = F(s["coins"]); envelop = F(s["envelop"]); won = Convert.ToBoolean(s["won"]); finalShown = Convert.ToBoolean(s["finalShown"]);
+            day = I(s["day"]); coins = F(s["coins"]); envelop = F(s["envelop"]); won = Convert.ToBoolean(s["won"]); finalShown = Convert.ToBoolean(s["finalShown"]); titleShown = s.TryGetValue("titleShown", out var tso) ? I(tso) : 0; festivalDone = s.TryGetValue("festivalDone", out var fdo) && Convert.ToBoolean(fdo);
             int lt = I(s["lastThunder"]); lastThunder = lt > 0 ? lt : (int?)null;
             nextWeather = s.TryGetValue("nextWeather", out var nw) && nw is string nws && nws != "" ? nws : null; wished = s.TryGetValue("wished", out var ws) && Convert.ToBoolean(ws);
             var inv = D(s["inv"]); invLen = I(inv["len"]); invStr = I(inv["str"]); invLamp = Convert.ToBoolean(inv["lamp"]); invFloat = Convert.ToBoolean(inv["float_"]);
@@ -399,7 +420,7 @@ namespace AbyssAngler
         {
             int species = dex.Count, lg = legends.Count;
             int score = lg * 6 + species;
-            string title = lg >= 3 ? "渊主" : score >= 24 ? "深海老手" : score >= 14 ? "熟练钓手" : "初来乍到";
+            string title = TITLES[TitleIdx(species)];
             return new(){{"species",species},{"legends",lg},{"coins",total.coins},{"title",title}};
         }
 
@@ -543,7 +564,7 @@ namespace AbyssAngler
             Emit("baitBack", new(){{"bait",type}});
         }
 
-        public bool CanAttach => phase == "play" && !dawnWait && System.Array.IndexOf(new string[]{"empty","stopped","sinking","reeling"}, rod.state) >= 0 && rod.visitor == null;
+        public bool CanAttach => phase == "play" && !dawnWait && !festival && System.Array.IndexOf(new string[]{"empty","stopped","sinking","reeling"}, rod.state) >= 0 && rod.visitor == null;
 
         public bool CastBait(string type, Vector3 point)
         {
@@ -785,6 +806,7 @@ namespace AbyssAngler
             // 11-28 用户：天空只跟着“房间里养了几条鱼”一点点长（不再按收集、不再分天花板 / 墙两段）。
             //   第一条放进房间就在池子正上方开一小块；普通鱼每条 +0.08（最多 8 条），传说每条 +0.1（3 条）；养满 = 1（天空一直盖到墙脚上面一点）。只增不减（UpdateEnvelop 里取大）。
             int normal = room.Count(u => !FISH_BY_ID[fishes[u].id].legend), lg = room.Count - normal;
+            if (AllDex && (festival || festivalDone)) return 1f;   // 11-28：23 种全齐 → 满堂祭时天空全开，之后一直全开（不再看房间里养了几条）
             if (room.Count == 0) return 0f;
             return Mathf.Min(1f, 0.06f + Mathf.Min(PACE.roomMax, normal) * 0.08f + Mathf.Min(3, lg) * 0.1f);
         }
@@ -933,6 +955,7 @@ namespace AbyssAngler
 
         public void TickRoom(float dt, List<(bool present, Vector3 pos)> hands = null)
         {
+            if (festival) return;   // 满堂祭：房间里的鱼加入鱼群，由表现层带着游（结束后从当时的位置接着游）
             var list = room.Select(u => fishes[u]).ToList();
             foreach (var fi in list)
             {
@@ -991,7 +1014,8 @@ namespace AbyssAngler
                 Vector3 nv = s.vel + steer * Mathf.Min(1f, dt * 1.6f);
                 // 11-27 用户：空中的鱼转弯别僵 → 鱼不会横着滑、不会原地掉头：速度方向每秒最多转 60°，上下最多抬 / 低 25°（真鱼是顺着身子划弧线转弯）
                 float nsp = nv.magnitude, osp = s.vel.magnitude;
-                if (osp > 0.03f && nsp > 1e-5f) nv = Vector3.RotateTowards(s.vel / osp, nv / nsp, 60f * Mathf.Deg2Rad * dt, 0f) * nsp;
+                if (osp > 1e-4f && nsp > 1e-5f) nv = Vector3.RotateTowards(s.vel / osp, nv / nsp, Mathf.Lerp(150f, 60f, osp / 0.15f) * Mathf.Deg2Rad * dt, 0f) * nsp;   // 游得慢时能拧得快一点（真鱼慢下来能原地拧身），游得快时每秒最多 60°   // 11-28 用户：鱼转身不能一下子掉头 → 慢下来时也照样限速转（原来速度 < 3 cm/s 就不限，手伸近鱼减速时会一下子翻过去）
+                if (osp > 1e-4f && nv.magnitude < 0.04f) nv = (nv.sqrMagnitude > 1e-8f ? nv.normalized : s.vel / osp) * 0.04f;   // 留一点往前游的速度：方向一直有，不会原地打转
                 float hz = new Vector2(nv.x, nv.z).magnitude; nv.y = Mathf.Clamp(nv.y, -hz * 0.47f, hz * 0.47f);
                 s.vel = nv;
                 float sp = s.vel.magnitude;
@@ -1008,6 +1032,16 @@ namespace AbyssAngler
                     if (lv < minD && lv > 1e-4f) s.pos += dv * ((minD - lv) / lv * 0.5f);
                 }
                 s.pos = ClampSwim(s.pos, s.size);
+
+                // 硬约束：不钻进虚拟物体（屋台、石灯笼……）—— 碰进去就从最近的一面（不往下）推出去
+                if (L.InsideObstacle(s.pos, s.size * 0.3f, out var hob))
+                {
+                    float pad = s.size * 0.3f + 0.01f;
+                    float up = hob.maxY + pad - s.pos.y, xn = s.pos.x - (hob.minX - pad), xp = hob.maxX + pad - s.pos.x, zn = s.pos.z - (hob.minZ - pad), zp = hob.maxZ + pad - s.pos.z;
+                    float m = Mathf.Min(up, Mathf.Min(Mathf.Min(xn, xp), Mathf.Min(zn, zp)));
+                    if (m == up) s.pos.y += up; else if (m == xn) s.pos.x -= xn; else if (m == xp) s.pos.x += xp; else if (m == zn) s.pos.z -= zn; else s.pos.z += zp;
+                    s.pos = ClampSwim(s.pos, s.size);
+                }
 
                 // 头安全距离
                 Vector3 dh2 = s.pos - head; float lh2 = dh2.magnitude;
@@ -1114,7 +1148,7 @@ namespace AbyssAngler
             }
             else if (R.state == "landing")
             {
-                if (R.t >= (ShowLegend() ? 3.6f : PACE.landing)) { R.state = "show"; R.t = 0f; Emit("show", new(){{"uid",R.showUid}}); }
+                if (R.t >= (ShowLegend() ? LegendLandT : PACE.landing)) { R.state = "show"; R.t = 0f; Emit("show", new(){{"uid",R.showUid}}); }
             }
             else if (R.state == "show")
             {

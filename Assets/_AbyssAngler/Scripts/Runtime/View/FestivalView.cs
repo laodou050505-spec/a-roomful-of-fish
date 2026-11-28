@@ -1,0 +1,310 @@
+// 满堂祭（11-28 用户定：23 种鱼全齐后的庆祝；之后照样能钓，不是游戏结束）
+//   触发：图鉴第 23 种钓到、手头没事（没在展示 / 没拿东西 / 不在等天亮 / 不在教学）时开始，只演一次（存档记着）。猫掌柜不做动作。
+//   0 s     预警：祭典小调响起；天色慢慢转到黄昏（画面时刻，不改真实时间）
+//   0~14 s  天空全开：墙边的云堤一圈圈退下去（Game.EnvelopTarget 在满堂祭时 = 1）；10 s 起转入夜，星星亮起来
+//   3~14 s  百鱼巡游：房间里原来养的鱼先加入，图鉴里房间里还没有的种类一条接一条从池子里跃出加入，三条传说压轴最后出场；
+//           不排队 —— 像一群鱼：大家跟着一个绕着玩家慢慢盘旋上升的“领头点”，各自有一个会慢慢漂的偏位、彼此避让、顺着邻居的方向游，前后拉开成一团
+//           月鲸太大，单独在更高处绕大圈、慢慢翻身
+//   22~36 s 天灯：池面一盏盏纸天灯升起来飘向天空；24~38 s 花火：打开的夜空里开出柔和的花火（颜色取自鱼身上的颜色，声音轻）
+//   40 s    收尾：面前垂下一张金边长卷“鱼满堂”+ 称号“满堂主人”+ 收集 23 / 23、用了几天、总收入；捏一下收起
+//   收起后：巡游里新跃出的鱼一条条潜回池子；房间里原来的鱼游回原来的位置、接着自己游；天色慢慢回到当前时刻
+//   之后留下：天空保持全开；夜里偶尔有一盏天灯从池面飘上去
+using System.Collections.Generic;
+using System.Linq;
+using TMPro;
+using UnityEngine;
+
+namespace AbyssAngler
+{
+    public class FestivalView : MonoBehaviour
+    {
+        AAApp app; Game G => app.game; Layout L => app.game.L;
+        enum St { Idle, Run, Card, Outro }
+        St st = St.Idle; float t, outroT, idleLanternT = 20;
+        GlowBits bits; Transform root;
+
+        class Swimmer
+        {
+            public FishActor actor; public FishInstance fi; public Vector3 pos, vel, home, offset; public float lag, size, ph, joinT, leapT; public Vector3 leapFrom; public bool fromRoom, leaping, diving, gone, whale;
+        }
+        readonly List<Swimmer> school = new(); readonly Queue<string> toSpawn = new(); float spawnT;
+        class Lantern { public Transform t; public Vector3 p; public float age, ph, life; }
+        readonly List<Lantern> lanterns = new(); float lanternT, fireT;
+        class Shell { public Vector3 a, b; public float age, dur; public Color c; }
+        readonly List<Shell> shells = new();
+        static readonly Color[] Palette = { new(1f, 0.78f, 0.35f), new(1f, 0.55f, 0.45f), new(0.45f, 0.85f, 0.85f), new(0.78f, 0.65f, 1f), new(1f, 0.7f, 0.82f), new(0.7f, 0.85f, 1f) };
+
+        // 收尾长卷
+        Transform card, cardPaper; TextMeshPro cardHead; readonly TextMeshPro[] cardLines = new TextMeshPro[5]; float cardK;
+
+        public bool Active => st != St.Idle;
+
+        public void Init(AAApp a)
+        {
+            app = a; root = AA.Node(transform, "FestivalRoot");
+            bits = GlowBits.Make(transform, "FestivalBits", new Material(AA.Mat("fx_glow")) { name = "festBits" }, 900, app.cam);
+            card = AA.Node(transform, "FestivalCard");
+            var dark = AA.Mat("toon_wood_dark");
+            void Rod(string n, float y) { var g = new GameObject(n); g.transform.SetParent(card, false); g.transform.localPosition = new Vector3(0, y, 0); g.AddComponent<MeshFilter>().sharedMesh = PaperKit.Plank(0.46f, 0.02f, 0.02f, 0.01f, 0.003f); g.AddComponent<MeshRenderer>().sharedMaterial = dark; }
+            Rod("RodTop", 0);
+            foreach (var sx in new[] { -0.16f, 0.16f }) { var c = new GameObject("Cord"); c.transform.SetParent(card, false); c.AddComponent<MeshFilter>().sharedMesh = PaperKit.String(new Vector3(sx, 0.01f, 0), new Vector3(sx * 0.3f, 0.5f, 0)); c.AddComponent<MeshRenderer>().sharedMaterial = AA.Mat("string"); }
+            cardPaper = AA.Node(card, "Paper", new Vector3(0, -0.012f, 0.004f));
+            var sh = PaperKit.Paper(0.4f, 0.5f, null, 1128); var pg = new GameObject("Sheet"); pg.transform.SetParent(cardPaper, false); pg.transform.localPosition = new Vector3(0, -0.25f, 0);
+            pg.AddComponent<MeshFilter>().sharedMesh = sh.mesh; pg.AddComponent<MeshRenderer>().sharedMaterial = AA.Mat("washi");
+            // 金边：四条细金条贴在纸边上
+            var gold = AA.Mat("gold_ribbon") ?? AA.Mat("toon_brass");
+            foreach (var (w, h, x, y) in new[] { (0.38f, 0.006f, 0f, -0.018f), (0.38f, 0.006f, 0f, -0.482f), (0.006f, 0.46f, -0.186f, -0.25f), (0.006f, 0.46f, 0.186f, -0.25f) })
+            { var g = new GameObject("Gold"); g.transform.SetParent(cardPaper, false); g.transform.localPosition = new Vector3(x, y, -0.0008f); g.AddComponent<MeshFilter>().sharedMesh = PaperKit.Plank(w, h, 0.001f, Mathf.Min(w, h) * 0.5f, 0.0003f); g.AddComponent<MeshRenderer>().sharedMaterial = gold; }
+            var ink = new Color(0.13f, 0.06f, 0.03f);
+            cardHead = TextKit.Text(cardPaper, "", 0.07f, ink, new Vector3(0, -0.1f, -0.001f), 0.34f, 0.1f, true);
+            for (int i = 0; i < cardLines.Length; i++) cardLines[i] = TextKit.Text(cardPaper, "", i == cardLines.Length - 1 ? 0.016f : 0.022f, i == cardLines.Length - 1 ? new Color(0.32f, 0.2f, 0.12f) : ink, new Vector3(0, -0.19f - i * 0.052f, -0.001f), 0.34f, 0.042f);
+            PaperKit.Seal(cardPaper, "square1", 0.045f, new Vector3(0.13f, -0.44f, -0.0012f), -8);
+            card.gameObject.SetActive(false);
+        }
+
+        public void OnEvent(GameEvent e)
+        {
+            if (e.type == "festCardDone" && st == St.Card) { st = St.Outro; outroT = 0; foreach (var s in school) if (!s.fromRoom && !s.whale) s.diving = false; }
+        }
+
+        Vector3 Head => app.cam.transform.position;
+        // 领头点：绕着玩家慢慢盘旋上升（一圈约 15 秒），半径和高度都在轻轻起伏
+        Vector3 Leader(float tt)
+        {
+            var hp = Head; float ang = tt * 0.42f, rad = 1.7f + 0.25f * Mathf.Sin(tt * 0.4f);
+            float y = 1.5f + 0.65f * Mathf.SmoothStep(0, 1, (tt - 3f) / 22f) + 0.12f * Mathf.Sin(tt * 0.7f);
+            return new Vector3(hp.x + Mathf.Cos(ang) * rad, y, hp.z + Mathf.Sin(ang) * rad);
+        }
+
+        void Begin()
+        {
+            st = St.Run; t = 0; spawnT = 0; lanternT = 0; fireT = 0; G.BeginFestival(); app.sfx.Play("fest", null, 0.8f, 1f);
+            school.Clear(); toSpawn.Clear();
+            // 房间里原来的鱼：先加入鱼群（记下原来的位置，结束后游回去）
+            var have = new HashSet<string>();
+            foreach (var uid in G.room) if (G.fishes.TryGetValue(uid, out var fi))
+            {
+                have.Add(fi.id);
+                school.Add(new Swimmer { fi = fi, fromRoom = true, pos = fi.swim.pos, vel = fi.swim.vel, home = fi.swim.pos, offset = RandOffset(), lag = Random.Range(-4.5f, 0.5f), ph = Random.value * 10, joinT = 4f + Random.value * 1.5f, whale = fi.id == "moonwhale" });
+            }
+            // 房间里还没有的种类：一条接一条从池子里跃出（普通鱼打散顺序，三条传说压轴）
+            foreach (var f in Defs.FISH.Where(f => !f.legend && !have.Contains(f.id)).OrderBy(_ => Random.value)) toSpawn.Enqueue(f.id);
+            foreach (var id in new[] { "thundereel", "lantern", "moonwhale" }) if (!have.Contains(id)) toSpawn.Enqueue(id);
+        }
+        float Size(Swimmer s) => s.size > 0 ? s.size : s.fi != null ? FishLook.RoomSize(Defs.FISH_BY_ID[s.fi.id], s.fi.len) : 0.3f;
+        /// <summary>鱼身的避让半径（按身长，鱼身和前进方向一致，取半长的九成）</summary>
+        float Radius(Swimmer s)
+        {
+            float len = s.size > 0 ? s.size : s.fi != null ? FishLook.RoomSize(Defs.FISH_BY_ID[s.fi.id], s.fi.len) : 0.3f;
+            return Mathf.Max(0.1f, len * 0.45f);
+        }
+        /// <summary>限速转向：方向每秒最多转 maxDeg（按鱼大小），速度大小每帧最多变 dv，且不低于 minSp（一直往前游 → 转弯是弧线，不会原地掉头、不会横着滑）</summary>
+        Vector3 Turn(Swimmer s, Vector3 desired, float dt, float dv, float minSp)
+        {
+            float len = s.size > 0 ? s.size : s.fi != null ? FishLook.RoomSize(Defs.FISH_BY_ID[s.fi.id], s.fi.len) : 0.3f;
+            float maxDeg = (s.whale ? 22f : len > 0.9f ? 40f : 75f) * (s.diving ? 1.6f : 1f);   // 扎回池子时转得急一些（还是弧线）
+            float cs = s.vel.magnitude, ds = desired.magnitude;
+            if (cs < 1e-3f) return Vector3.MoveTowards(s.vel, desired, dv);
+            var dir = ds > 1e-4f ? Vector3.RotateTowards(s.vel / cs, desired / ds, maxDeg * Mathf.Deg2Rad * dt, 0f) : s.vel / cs;
+            float hz = new Vector2(dir.x, dir.z).magnitude; if (Mathf.Abs(dir.y) > hz * 0.6f && !s.leaping && !s.diving) { dir.y = Mathf.Sign(dir.y) * hz * 0.6f; dir.Normalize(); }   // 上下不太陡（鱼不竖着游）
+            return dir * Mathf.Max(minSp, Mathf.MoveTowards(cs, ds, dv));
+        }
+        static Vector3 RandOffset() => new(Random.Range(-0.9f, 0.9f), Random.Range(-0.4f, 0.4f), Random.Range(-0.6f, 0.6f));   // 11-28 逐帧自查：原来 ±0.45 m 23 条鱼挤成一团、互相插在一起 → 摊开（再加上 lag 沿路线前后拉开）
+
+        void Spawn(string id)
+        {
+            var f = Defs.FISH_BY_ID[id]; bool legend = f.legend; float len = legend ? FishLook.RoomSize(f, 0) : Mathf.Lerp(f.len[0], f.len[1], 0.5f) / 100f;
+            var a = new FishActor(id, root, false, null, legend ? 0 : 1); a.SetSize(len);
+            float ang = Random.value * 6.28f, q = Mathf.Sqrt(Random.value) * L.holeR * 0.7f; var from = new Vector3(L.holeC.x + Mathf.Cos(ang) * q, AALayout.PondC.y, L.holeC.z + Mathf.Sin(ang) * q);
+            a.root.position = from; a.root.rotation = Quaternion.LookRotation(Vector3.up, Vector3.forward);
+            school.Add(new Swimmer { actor = a, pos = from, vel = Vector3.up * 1.2f, offset = RandOffset() * (legend ? 1.4f : 1), lag = legend ? Random.Range(-2.5f, 0.5f) : Random.Range(-4.5f, 0.5f), ph = Random.value * 10, size = len, leaping = true, leapFrom = from, leapT = 0, whale = id == "moonwhale" });
+            app.fx.Splash(from, legend ? 1.6f : 0.6f); app.ripples.Add(from, legend ? 1.6f : 0.8f); app.sfx.Play("splash", from, legend ? 0.5f : 0.25f, Random.Range(0.9f, 1.25f));
+        }
+
+        public void Tick(float dt)
+        {
+            if (app == null || G == null) return;
+            if (st == St.Idle)
+            {
+                if (G.FestivalPending && G.phase == "play" && G.rod.state == "empty" && !G.Busy && !G.dawnWait && !G.InTut && !app.interaction.menuCat) Begin();
+                else { TickIdleLanterns(dt); TickLanterns(dt); return; }
+            }
+            t += dt;
+            // ── 气氛：先转黄昏，10 s 起入夜；收尾时淡回当前时刻 ──
+            float back = st == St.Outro ? Mathf.Clamp01(outroT / 6f) : 0;
+            app.moodClock = Mathf.Lerp(2.55f, 3.5f, Mathf.SmoothStep(0, 1, (t - 10f) / 8f)); app.moodClockK = Mathf.SmoothStep(0, 1, t / 6f) * (1 - back);
+            app.lightDim = 1; app.moonK = 0;
+
+            // ── 巡游 ──
+            if (st == St.Run && t > 3f && toSpawn.Count > 0 && (spawnT -= dt) <= 0) { var id = toSpawn.Dequeue(); Spawn(id); spawnT = Defs.FISH_BY_ID[id].legend ? 0.8f : 0.42f; }
+            TickSchool(dt);
+            // ── 天灯 / 花火 ──
+            if (st != St.Outro && t > 22f && t < 38f && (lanternT -= dt) <= 0) { lanternT = Random.Range(0.9f, 1.5f); SpawnLantern(); }
+            if (st != St.Outro && t > 24f && t < 40f && (fireT -= dt) <= 0) { fireT = Random.Range(1.0f, 1.7f); Launch(); }
+            TickLanterns(dt); TickShells(dt);
+            // ── 收尾长卷 ──
+            if (st == St.Run && t > 40f) { st = St.Card; DrawCard(); }
+            TickCard(dt);
+            if (st == St.Outro)
+            {
+                outroT += dt;
+                if ((outroT > 7f && school.All(s => s.fromRoom || s.gone)) || outroT > 25f) Finish();   // 25 秒兜底
+            }
+        }
+
+        void TickSchool(float dt)
+        {
+            var hp = Head;
+            for (int i = 0; i < school.Count; i++)
+            {
+                var s = school[i]; if (s.gone) continue;
+                Vector3 target; float maxSp = 1.05f, accMax = 2.2f;
+                if (s.whale)
+                {
+                    // 月鲸：在更高处单独绕大圈，慢慢翻身
+                    float ang = t * 0.25f + 1.3f; target = new Vector3(hp.x + Mathf.Cos(ang) * 3.2f, 2.9f + 0.2f * Mathf.Sin(t * 0.3f), hp.z + Mathf.Sin(ang) * 3.2f); maxSp = 0.9f; accMax = 0.9f;
+                }
+                else
+                {
+                    // 偏位慢慢漂（Perlin）：鱼群里的位置一直在变，不是固定队形
+                    float w = t * 0.18f + s.ph;
+                    var drift = new Vector3(Mathf.PerlinNoise(w, s.ph) - 0.5f, (Mathf.PerlinNoise(s.ph, w) - 0.5f) * 0.6f, Mathf.PerlinNoise(w + 7.3f, s.ph + 2.1f) - 0.5f) * 0.5f;
+                    var lp = Leader(t + s.lag); var lp2 = Leader(t + s.lag + 0.1f); var fwd = (lp2 - lp).normalized; var side = Vector3.Cross(Vector3.up, fwd);
+                    var off = s.offset + drift; target = lp + side * off.x + Vector3.up * off.y + fwd * off.z;
+                }
+                bool homeward = st == St.Outro && s.fromRoom, diving = st == St.Outro && !s.fromRoom; s.diving = diving;   // 新跃出来的（月鲸也是）都潜回池子
+                if (homeward) { target = s.home; maxSp = 0.6f; }
+                if (diving)
+                {
+                    // 潜回池子：一条条错开，先飞到池子上方，再一头扎下去
+                    if (outroT < 0.25f * i % 4f) { } else { var over = new Vector3(L.holeC.x, AALayout.PondC.y + 0.5f, L.holeC.z) + new Vector3(Mathf.Cos(s.ph) * 0.3f, 0, Mathf.Sin(s.ph) * 0.3f); target = new Vector3(over.x, AALayout.PondC.y - 0.4f, over.z); if (new Vector2(s.pos.x - over.x, s.pos.z - over.z).sqrMagnitude > 0.16f && s.pos.y > AALayout.PondC.y + 0.3f) target = over; maxSp = 1.2f; }
+                    if (s.pos.y < AALayout.PondC.y && !s.gone && new Vector2(s.pos.x - L.holeC.x, s.pos.z - L.holeC.z).magnitude > L.holeR * 0.9f) s.pos.y = AALayout.PondC.y + 0.02f;   // 只从池口扎下去（不钻地板）
+                    if (s.pos.y < AALayout.PondC.y && !s.gone) { s.gone = true; app.fx.Splash(s.pos, 0.6f); app.ripples.Add(s.pos, 1f); app.sfx.Play("splash", s.pos, 0.22f, Random.Range(1f, 1.3f)); if (s.actor != null) s.actor.Destroy(); continue; }
+                }
+                if (s.leaping)
+                {
+                    // 从池子里跃出：一道弧线（1.1 s）并进鱼群
+                    s.leapT += dt; float k = Mathf.Clamp01(s.leapT / 1.1f); var mid = Vector3.Lerp(s.leapFrom, target, 0.4f) + Vector3.up * 0.6f;
+                    var p = Vector3.Lerp(Vector3.Lerp(s.leapFrom, mid, k), Vector3.Lerp(mid, target, k), k); s.vel = (p - s.pos) / Mathf.Max(dt, 1e-4f); s.pos = p;
+                    if (k >= 1) s.leaping = false; if (Random.value < dt * 20 && k < 0.5f) app.fx.Drop(p, s.size);
+                }
+                else if (s.fromRoom && t < s.joinT && st == St.Run) { /* 原来房间里的鱼：先自己游一小会儿，再慢慢弯过去并进鱼群 */ var want = Vector3.ClampMagnitude((target - s.pos) * 0.4f, 0.5f); s.vel = Turn(s, want, dt, 0.8f * dt, 0.15f); s.pos += s.vel * dt; s.pos += AAObstacles.Push(app, s.pos, Radius(s)); }
+                else
+                {
+                    var desired = Vector3.ClampMagnitude((target - s.pos) * 1.3f, maxSp);
+                    // 彼此避让 + 顺着邻居游（鱼群的感觉，不是排队）
+                    Vector3 sep = Vector3.zero, ali = Vector3.zero; int na = 0;
+                    for (int j = 0; j < school.Count; j++)
+                    {
+                        if (j == i) continue; var o = school[j]; if (o.gone) continue; var d = s.pos - o.pos; float dd = d.magnitude;
+                        float need = (Size(s) + Size(o)) * 0.42f + 0.1f; if (dd < need && dd > 1e-4f) sep += d / dd * (need - dd) * 3.5f;   // 按两条鱼的身长避让
+                        if (dd < 0.7f) { ali += o.vel; na++; }
+                    }
+                    if (na > 0) desired = Vector3.Lerp(desired, ali / na, 0.25f);
+                    desired += sep;
+                    var toHead = s.pos - hp; float dh = toHead.magnitude, hc = 0.6f + Size(s) * 0.5f; if (dh < hc && dh > 1e-4f) desired += toHead / dh * (hc - dh) * 3f;   // 别贴脸（按身长：大鱼离头更远，身子不会从头顶擦过去）
+                    // 道具（屋台、石灯笼……）：快碰到时往外 / 往上拐
+                    float rr = Radius(s); var pu = AAObstacles.Push(app, s.pos + s.vel * 0.35f, rr); if (pu.sqrMagnitude > 0) desired += pu * 6f + Vector3.up * pu.magnitude * 2f;
+                    // 11-28 用户：鱼转身不能一下子掉头 —— 速度方向每秒最多转一定角度（小鱼 75°、传说 40°、月鲸 22°），一直往前游着，掉头就是一道弧线
+                    s.vel = Turn(s, desired, dt, accMax * dt, homeward && (s.pos - s.home).sqrMagnitude < 0.04f ? 0f : s.whale ? 0.25f : 0.3f);
+                    s.pos += s.vel * dt;
+                    s.pos += AAObstacles.Push(app, s.pos, rr);   // 兜底：不管怎么游，鱼身中心离道具始终至少一个半径（不穿模）
+                    { var th = s.pos - hp; float lh = th.magnitude, hmin = 0.45f + Size(s) * 0.4f; if (lh < hmin && lh > 1e-4f) s.pos = hp + th / lh * hmin; }   // 兜底：离头最近也有半个身长多
+                    // 兜底：鱼和鱼不重叠（同房间游鱼的规则）
+                    for (int j = 0; j < school.Count; j++)
+                    {
+                        if (j == i) continue; var o = school[j]; if (o.gone || o.leaping) continue; var d = s.pos - o.pos; float dd = d.magnitude, minD = (Size(s) + Size(o)) * 0.3f + 0.06f;
+                        if (dd < minD && dd > 1e-4f) s.pos += d / dd * (minD - dd) * 0.5f;
+                    }
+                    if (!diving) s.pos.y = Mathf.Clamp(s.pos.y, 0.6f, s.whale ? 3.4f : 2.5f);
+                }
+                // 画：原来房间里的鱼写回它自己的游动状态（FishShowView 照常画）；新跃出的鱼自己画
+                if (s.fromRoom) { s.fi.swim.pos = s.pos; s.fi.swim.vel = s.vel; }
+                else if (s.actor != null)
+                {
+                    var m = s.actor; m.root.position = s.pos; float spd = s.vel.magnitude;
+                    if (spd > 0.02f) m.Face(new Vector3(s.vel.x, Mathf.Clamp(s.vel.y, -spd * 0.5f, spd * 0.5f), s.vel.z), s.whale ? 1.5f : 4f, dt, s.whale ? 30f : s.size > 0.9f ? 60f : (s.leaping ? 240f : 110f));
+                    if (s.whale) m.root.rotation *= Quaternion.AngleAxis(Mathf.Sin(t * 0.35f) * 25f, Vector3.forward);
+                    m.amp = 0.75f + spd * 0.9f; m.freq = (s.whale ? 2f : 6f) + spd * (s.whale ? 2f : 10f); m.flop = 0; m.hopScale = 0; m.Tick(dt);
+                }
+            }
+        }
+
+        void SpawnLantern()
+        {
+            var pf = AA.Model("ab_lantern"); if (!pf) return;
+            var o = Instantiate(pf, root); o.name = "SkyLantern"; var b = AA.BoundsOf(o); float h = Mathf.Max(0.01f, b.size.y); o.transform.localScale *= 0.2f / h;
+            foreach (var lg in o.GetComponentsInChildren<LODGroup>()) lg.ForceLOD(1);
+            float ang = Random.value * 6.28f, q = Mathf.Sqrt(Random.value) * L.holeR * 0.6f;
+            var p = new Vector3(L.holeC.x + Mathf.Cos(ang) * q, AALayout.PondC.y + 0.05f, L.holeC.z + Mathf.Sin(ang) * q);
+            lanterns.Add(new Lantern { t = o.transform, p = p, ph = Random.value * 6.28f, life = Random.Range(18f, 24f) });
+        }
+        void TickIdleLanterns(float dt)
+        {
+            // 满堂祭以后：夜里偶尔有一盏天灯从池面飘上去
+            if (!G.festivalDone || G.phase != "play" || app.Night < 0.6f) return;
+            if ((idleLanternT -= dt) <= 0) { idleLanternT = Random.Range(35f, 60f); SpawnLantern(); }
+        }
+        void TickLanterns(float dt)
+        {
+            for (int i = lanterns.Count - 1; i >= 0; i--)
+            {
+                var l = lanterns[i]; l.age += dt;
+                l.p += new Vector3(Mathf.Sin(l.age * 0.5f + l.ph) * 0.03f, 0.16f, Mathf.Cos(l.age * 0.4f + l.ph) * 0.03f) * dt;
+                float fade = Mathf.Clamp01(l.age / 1.5f) * (1 - Mathf.SmoothStep(0, 1, (l.p.y - 3.6f) / 1.2f));
+                l.t.position = l.p; l.t.rotation = Quaternion.Euler(Mathf.Sin(l.age + l.ph) * 4f, l.age * 6f, Mathf.Cos(l.age * 0.8f + l.ph) * 4f); l.t.localScale = l.t.localScale.normalized * l.t.localScale.magnitude;
+                bits.Emit(l.p + Vector3.down * 0.04f, Vector3.zero, new Color(1f, 0.72f, 0.4f, 0.75f * fade), 0.45f * Mathf.Max(0.2f, fade), 0.05f);
+                if (fade <= 0.01f && l.age > 2f || l.age > l.life) { Destroy(l.t.gameObject); lanterns.RemoveAt(i); }
+            }
+        }
+
+        void Launch()
+        {
+            var hp = Head; float ang = Random.value * 6.28f, dist = Random.Range(3.0f, 4.0f);
+            var b = new Vector3(hp.x + Mathf.Cos(ang) * dist, Random.Range(3.0f, 3.9f), hp.z + Mathf.Sin(ang) * dist);
+            shells.Add(new Shell { a = new Vector3(b.x, 1.4f, b.z), b = b, dur = Random.Range(0.55f, 0.75f), c = Palette[Random.Range(0, Palette.Length)] });
+        }
+        void TickShells(float dt)
+        {
+            for (int i = shells.Count - 1; i >= 0; i--)
+            {
+                var s = shells[i]; s.age += dt; float k = s.age / s.dur;
+                if (k < 1) { var p = Vector3.Lerp(s.a, s.b, 1 - (1 - k) * (1 - k)); bits.Emit(p, Vector3.down * 0.05f, new Color(1, 0.9f, 0.7f, 0.7f), 0.03f, 0.35f); continue; }
+                // 炸开：一圈柔和的光点慢慢散开、往下飘、一闪一闪
+                var c2 = Palette[Random.Range(0, Palette.Length)];
+                for (int n = 0; n < 70; n++) { var d = Random.onUnitSphere; bits.Emit(s.b, d * Random.Range(0.7f, 1.1f) + Vector3.up * 0.15f, n % 3 == 0 ? c2 : s.c, Random.Range(0.035f, 0.06f), Random.Range(1.5f, 2.2f), 0.25f, 0.9f, 10f); }
+                bits.Emit(s.b, Vector3.zero, new Color(1, 0.95f, 0.85f, 0.8f), 0.7f, 0.18f);
+                app.sfx.Play("pop", s.b, 0.45f, Random.Range(0.85f, 1.15f)); shells.RemoveAt(i);
+            }
+        }
+
+        void DrawCard()
+        {
+            bool en = Loc.IsEn; cardHead.font = en ? TextKit.Body : TextKit.Brush; cardHead.text = Loc.T("鱼满堂");
+            cardLines[0].text = Loc.T("二十三种鱼，都在这里了");
+            cardLines[1].text = $"{Loc.T("称号")}  {Loc.T(G.Title)}";
+            cardLines[2].text = Loc.T("用了 {0} 天", G.day);
+            cardLines[3].text = $"{Loc.T("总收入")}  {Loc.T("{0} 文", Mathf.RoundToInt(G.total.coins))}";
+            cardLines[4].text = Loc.T("捏一下，收起");
+        }
+        void TickCard(float dt)
+        {
+            bool on = st == St.Card; cardK = Mathf.MoveTowards(cardK, on ? 1 : 0, dt * (on ? 0.8f : 1.4f));
+            bool v = cardK > 0.001f; if (card.gameObject.activeSelf != v) card.gameObject.SetActive(v);
+            if (!v) { G.festivalCardAt = null; return; }
+            var cam = app.cam.transform; var fw = cam.forward; fw.y = 0; fw = fw.sqrMagnitude > 1e-4f ? fw.normalized : Vector3.forward;
+            if (cardK < 0.02f && on) cardBase = new Vector3(cam.position.x, L.headY + 0.22f, cam.position.z) + fw * 0.72f;   // 垂下来时定在玩家面前，之后不跟头
+            var pos = cardBase + Vector3.up * (1 - AA.Ease(Mathf.Min(1, cardK * 1.6f))) * 0.45f;
+            card.position = pos; var toCam = cam.position - pos; toCam.y = 0; card.rotation = Quaternion.LookRotation(-toCam, Vector3.up) * Quaternion.Euler(0, 0, Mathf.Sin(Time.time * 0.7f) * 1f);
+            cardPaper.localScale = new Vector3(1, Mathf.Max(0.001f, AA.Ease(Mathf.Clamp01((cardK - 0.3f) / 0.7f))), 1);
+            G.festivalCardAt = on && cardK > 0.9f ? pos + Vector3.down * 0.25f : null;
+        }
+        Vector3 cardBase;
+
+        void Finish()
+        {
+            foreach (var s in school) if (!s.fromRoom && s.actor != null && !s.gone) s.actor.Destroy();
+            school.Clear(); st = St.Idle; app.moodClockK = 0; G.EndFestival();
+        }
+    }
+}

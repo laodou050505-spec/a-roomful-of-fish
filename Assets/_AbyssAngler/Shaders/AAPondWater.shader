@@ -32,7 +32,7 @@ Shader "AA/PondWater"
             CBUFFER_START(UnityPerMaterial)
             half4 _C0, _C1, _C2, _C3, _C4, _C5, _Emerald; float4 _Edges, _Alpha, _Patch; float _Wobble, _Night;
             CBUFFER_END
-            float4 _PondC; float4 _Rip[8]; float4 _AimPos; float _AATime, _AANight;
+            float4 _PondC; float4 _Rip[8]; float4 _AimPos; float4 _AALegendTint; float _AATime, _AANight;
             struct V { float4 cs : SV_POSITION; float3 w : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
             struct A { float4 p : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
             V vert(A i) { V o; UNITY_SETUP_INSTANCE_ID(i); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); float4 p = i.p; o.w = TransformObjectToWorld(p.xyz); o.cs = TransformWorldToHClip(o.w); return o; }
@@ -104,6 +104,7 @@ Shader "AA/PondWater"
                 col = lerp(col, half3(0.92, 1.0, 1.0), saturate(ring));
                 // 拿着饵时的落点圈
                 if (_AimPos.z > 0) { float da = length(p - _AimPos.xy); col = lerp(col, half3(1.0, 0.92, 0.65), _AimPos.z * (1 - smoothstep(0.003, 0.007, abs(da - 0.045)))); }
+                col = lerp(col, _AALegendTint.rgb, _AALegendTint.a * (1 - smoothstep(0.1, 0.9, rr)) * (0.75 + 0.25 * sin(t * 2.2)));   // 11-28：传说咬钩时池水从深处泛起它的颜色
                 col *= lerp(1, 0.42, night);
                 float a = lerp(_Alpha.y, _Alpha.x, smoothstep(0.1, 0.9, rr));
                 a = lerp(a, 0.72, shallow * 0.8);   // 岸边浅水透一点，看得到下面的池壁
