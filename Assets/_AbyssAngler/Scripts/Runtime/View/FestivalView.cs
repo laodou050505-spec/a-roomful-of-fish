@@ -70,6 +70,8 @@ namespace AbyssAngler
 
         Vector3 Head => app.cam.transform.position;
         // 领头点：绕着玩家慢慢盘旋上升（一圈约 15 秒），半径和高度都在轻轻起伏
+        /// <summary>鱼群现在的中心（拍商店截图对准用）</summary>
+        public Vector3? SchoolCenter { get { int n = 0; var c = Vector3.zero; foreach (var s in school) if (!s.gone && !s.whale) { c += s.pos; n++; } return n > 0 ? c / n : null; } }
         Vector3 Leader(float tt)
         {
             var hp = Head; float ang = tt * 0.42f, rad = 1.7f + 0.25f * Mathf.Sin(tt * 0.4f);

@@ -984,7 +984,7 @@ namespace AbyssAngler
             if (!rod.showUid.HasValue || !fishes.TryGetValue(rod.showUid.Value, out var fi)) return null;
             if (!FISH_BY_ID[fi.id].legend) return null;
             float half = ShowSize(FISH_BY_ID[fi.id], fi.len) * 0.5f;
-            return (LegendShowAt(fi.id), half * 0.8f, half * 0.3f);
+            return (LegendShowAt(fi.id), half * 0.85f, half * (fi.id == "moonwhale" ? 0.5f : 0.38f));   // 11-28 截图自查：原来半径只有身长的 15%，月鲸身子厚、胸鳍长，小鱼会从它胸口穿过去
         }
 
         public void TickRoom(float dt, List<(bool present, Vector3 pos)> hands = null)
