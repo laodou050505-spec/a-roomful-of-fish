@@ -946,6 +946,14 @@ namespace AbyssAngler
             return L.legendShow + d * back + Vector3.up * (id == "moonwhale" ? 0.25f : 0f);
         }
 
+        bool BlocksLegend(Vector3 p, float sz)
+        {
+            var lg = LegendCapsule(); if (!lg.HasValue) return false;
+            var toL = lg.Value.c - head; float distL = toL.magnitude; if (distL < 0.3f) return false;
+            var v = p - head; float d = v.magnitude; if (d < 0.2f || d > distL) return false;
+            return Vector3.Angle(v, toL) * Mathf.Deg2Rad < Mathf.Atan((lg.Value.half + lg.Value.r) / distL) + 4f * Mathf.Deg2Rad + Mathf.Atan(sz * 0.5f / d);
+        }
+
         Vector3 PickSwimTarget(SwimState s)
         {
             var S = L.swim; float need = HeadClear(s); bool big = s.size > 0.9f;
@@ -955,6 +963,7 @@ namespace AbyssAngler
                 float yLo = big ? Mathf.Max(S.minY + 0.3f, S.maxY - 0.5f) : S.minY + 0.3f;   // 大鱼往高处游（从头顶上方过，不在眼睛高度横穿）
                 var p = new Vector3(rng.Range(S.minX, S.maxX), rng.Range(yLo, S.maxY), rng.Range(S.minZ, S.maxZ));
                 var c = ClampSwim(p, s.size);
+                if (BlocksLegend(c, s.size)) continue;   // 11-29：传说展示时不选挡在它前面的目标
                 if (Vector3.Distance(c, head) < need + (big ? 0.15f : 0.3f)) continue;   // 按收进房间之后的位置算（原来先判断后收，收完可能又贴回脸前）
                 if (L.InsideObstacle(c, s.size * 0.5f + 0.1f, out _)) continue;
                 { var dd = c - s.pos; if (Mathf.Abs(dd.y) > 0.6f * new Vector2(dd.x, dd.z).magnitude + 0.1f) continue; }   // 11-28：目标不能在正上 / 正下方（游动坡度限 25°，正上方的目标永远游不到，鱼就原地卡住）
@@ -1049,6 +1058,28 @@ namespace AbyssAngler
                     {
                         steer += (ll > 1e-4f ? dd.normalized : Vector3.up) * ((need2 - ll) * 5f);
                         if (ll < need2 * 0.8f) s.pos = q + (ll > 1e-4f ? dd.normalized : Vector3.up) * (need2 * 0.8f);
+                    }
+                }
+
+                // 11-29：传说在面前展示时，别挡在玩家眼睛和它之间 —— 按“视角”判断：从眼睛看过去，鱼落在传说占据的那一圈视角里（传说的角半径 + 这条鱼的角半径 + 4°）
+                //   并且比传说近，就往两侧横着让（不往上推：往上会停在传说背上那一圈，照样挡着）；游动目标落在这圈里也马上换一个
+                if (lg.HasValue)
+                {
+                    var toL = lg.Value.c - head; float distL = toL.magnitude;
+                    if (distL > 0.3f)
+                    {
+                        var dirL = toL / distL; float coneL = Mathf.Atan((lg.Value.half + lg.Value.r) / distL) + 4f * Mathf.Deg2Rad;
+                        bool InCone(Vector3 p, float sz) { var v = p - head; float d = v.magnitude; if (d < 0.2f || d > distL) return false; return Vector3.Angle(v, dirL) * Mathf.Deg2Rad < coneL + Mathf.Atan(sz * 0.5f / d); }
+                        var vf = s.pos - head; float dF = vf.magnitude;
+                        if (InCone(s.pos, s.size))
+                        {
+                            var lat = vf - dirL * Vector3.Dot(vf, dirL); lat.y *= 0.3f;   // 主要横着让
+                            if (lat.sqrMagnitude < 1e-6f) lat = Vector3.Cross(Vector3.up, dirL) * (s.vel.x >= 0 ? 1f : -1f);
+                            float over = coneL + Mathf.Atan(s.size * 0.5f / Mathf.Max(dF, 0.2f)) - Vector3.Angle(vf, dirL) * Mathf.Deg2Rad;
+                            steer += VNorm(lat) * (over * dF * 6f + 0.3f);
+                            if (s.target.HasValue && InCone(s.target.Value, s.size)) s.retarget = 0f;
+                        }
+                        else if (s.target.HasValue && InCone(s.target.Value, s.size)) s.retarget = 0f;
                     }
                 }
 

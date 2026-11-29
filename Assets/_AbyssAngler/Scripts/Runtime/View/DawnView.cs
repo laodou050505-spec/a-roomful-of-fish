@@ -60,9 +60,9 @@ namespace AbyssAngler
         }
 
         static readonly Color Vermilion = new(0.66f, 0.17f, 0.11f);
-        /// <summary>称号行：“称号”小字墨色 + 称号大字朱红加粗；升级那天后面跟一个小字“升级了！”</summary>
+        /// <summary>称号行：“称号”小字墨色 + 称号大字朱红加粗（升级提示放在下一行“第 n 天”后面）</summary>
         public static string TitleLine(string title, bool up) =>
-            $"<size=55%><color=#2b1d15>{Loc.T("称号")}</color></size>  {Loc.T(title)}" + (up ? $"  <size=50%>{Loc.T("称号升级了！")}</size>" : "");
+            $"<size=55%><color=#2b1d15>{Loc.T("称号")}</color></size>  {Loc.T(title)}";
 
         public void Draw(GameEvent e)
         {
@@ -73,8 +73,9 @@ namespace AbyssAngler
                 lines[3].text = $"{Loc.T("总收入")} {Loc.T("{0} 文", r["coins"])}"; lines[4].text = Loc.T("用了 {0} 天", e.data["day"]); lines[5].text = Loc.T("捏一下，下一天") + " · " + Loc.T("继续钓"); return;
             }
             var s = (DayStats)e.data["stats"]; head.text = Loc.T("天亮了");
-            lines[0].text = Loc.T("第 {0} 天", e.data["day"]);
-            titleText.text = e.data.TryGetValue("title", out var tt) ? TitleLine((string)tt, e.data.TryGetValue("titleUp", out var tu) && tu is true) : "";   // 11-28：天亮挂轴写当前称号，升级那天提一句
+            bool up = e.data.TryGetValue("titleUp", out var tu) && tu is true;
+            lines[0].text = Loc.T("第 {0} 天", e.data["day"]) + (up ? "  ·  <color=#a82b1c>" + Loc.T("称号升级了！") + "</color>" : "");   // 11-29：“升级了”放在这一行（英文时称号行放不下）
+            titleText.text = e.data.TryGetValue("title", out var tt) ? TitleLine((string)tt, false) : "";   // 11-28：天亮挂轴写当前称号，升级那天提一句
             lines[1].text = $"{Loc.T("今日收入")}  {Loc.T("{0} 文", Mathf.RoundToInt(s.income))}"; lines[2].text = $"{Loc.T("完成订单")}  {s.orders}";
             var names = string.Join(Loc.IsEn ? ", " : "、", s.newSpecies.Select(id => Loc.T(Defs.FISH_BY_ID[id].zh))); lines[3].text = $"{Loc.T("新收录")}  {(names.Length > 0 ? names : "—")}";
             lines[4].text = $"{Loc.T("明日天气")}  {Loc.T(G.nextWeather switch { "rain" => "雨", "thunder" => "雷雨", "fog" => "雾", _ => "晴" })}";

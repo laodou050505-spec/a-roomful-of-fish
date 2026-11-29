@@ -9,6 +9,7 @@
 using System.Collections;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using System.Collections.Generic;
 
 namespace AbyssAngler
 {
@@ -24,6 +25,28 @@ namespace AbyssAngler
             else if (kb.digit2Key.wasPressedThisFrame) Run(2);
             else if (kb.digit3Key.wasPressedThisFrame) Run(3);
             else if (kb.digit4Key.wasPressedThisFrame) Run(4);
+        }
+
+        // ── 性能探针（11-29：满堂祭最热闹时的开销）：读 Unity 自带计数器，每帧记一笔，Report 给出平均 / 最慢 10% / 最慢一帧 ──
+        readonly List<float> pf = new(), pg = new(), pb = new(), pl = new(); Unity.Profiling.ProfilerRecorder rMain, rGc, rBatch, rLegend; bool probing;
+        public void StartProbe()
+        {
+            pf.Clear(); pg.Clear(); pb.Clear(); pl.Clear(); probing = true;
+            rMain = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 1);
+            rGc = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Memory, "GC Allocated In Frame", 1);
+            rBatch = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Batches Count", 1);
+            rLegend = Unity.Profiling.ProfilerRecorder.StartNew(new Unity.Profiling.ProfilerCategory("Scripts"), "AA.Legend", 1);
+        }
+        void LateUpdate()
+        {
+            if (!probing) return;
+            if (rMain.Valid && rMain.LastValue > 0) pf.Add(rMain.LastValue / 1e6f); pl.Add(app.lastScriptMs); pg.Add(app.lastAllocKB); if (rBatch.Valid && rBatch.LastValue > 0) pb.Add(rBatch.LastValue);
+        }
+        static string Stat(List<float> v, string unit) { if (v.Count == 0) return "—"; var s = new List<float>(v); s.Sort(); float avg = 0; foreach (var x in s) avg += x; avg /= s.Count; float p90 = s[(int)(s.Count * 0.9f)]; return $"平均 {avg:0.00}{unit} / 最慢10% {p90:0.00}{unit} / 最慢 {s[s.Count - 1]:0.00}{unit}"; }
+        public string StopProbe()
+        {
+            probing = false; rMain.Dispose(); rGc.Dispose(); rBatch.Dispose(); rLegend.Dispose();
+            return $"帧数 {pl.Count}｜游戏脚本 {Stat(pl, " ms")}｜游戏每帧分配 {Stat(pg, " KB")}｜批次 {Stat(pb, "")}｜（编辑器整条主线程 {Stat(pf, " ms")}）";
         }
 
         /// <summary>按键和自动验收走同一条路</summary>

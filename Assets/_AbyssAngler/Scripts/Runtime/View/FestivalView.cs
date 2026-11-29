@@ -20,7 +20,7 @@ namespace AbyssAngler
     {
         AAApp app; Game G => app.game; Layout L => app.game.L;
         enum St { Idle, Run, Card, Outro }
-        St st = St.Idle; float t, outroT, idleLanternT = 20, calmT;
+        St st = St.Idle; float t, outroT, idleLanternT = 20, calmT, whaleAng = 1.3f;
         GlowBits bits; Transform root;
 
         class Swimmer
@@ -81,6 +81,7 @@ namespace AbyssAngler
 
         void Begin()
         {
+            whaleAng = Mathf.Atan2(app.cam.transform.forward.z, app.cam.transform.forward.x) - 1.6f;   // 从侧面开始绕，很快转到面前
             st = St.Run; t = 0; spawnT = 0; lanternT = 0; fireT = 0; G.BeginFestival(); app.sfx.Play("fest", null, 0.8f, 1f);
             school.Clear(); toSpawn.Clear();
             // 房间里原来的鱼：先加入鱼群（记下原来的位置，结束后游回去）
@@ -169,7 +170,13 @@ namespace AbyssAngler
                 if (s.whale)
                 {
                     // 月鲸：在更高处单独绕大圈（不翻身）
-                    float ang = t * 0.25f + 1.3f; target = new Vector3(hp.x + Mathf.Cos(ang) * 3.2f, 2.9f + 0.2f * Mathf.Sin(t * 0.3f), hp.z + Mathf.Sin(ang) * 3.2f); maxSp = 0.9f; accMax = 0.9f;
+                    // 11-29：原来 3.2 m 半径、2.9 m 高的大圈，抬头看鱼群时多半只看得到一截尾巴 → 圈小一点、低一点，并且半径随方向变：
+                    //   转到玩家朝向那一侧时最近（约 2.1 m，从斜上方 25° 左右经过），背后那一侧远一些（约 3 m）；高度跟着一起一伏
+                    var fwd0 = app.cam.transform.forward; fwd0.y = 0; fwd0 = fwd0.sqrMagnitude > 1e-4f ? fwd0.normalized : Vector3.forward;
+                    var dirA = new Vector3(Mathf.Cos(whaleAng), 0, Mathf.Sin(whaleAng)); float facing = Vector3.Dot(dirA, fwd0);   // 1 = 正前方
+                    whaleAng += dt * Mathf.Lerp(0.42f, 0.13f, Mathf.SmoothStep(0, 1, facing * 0.5f + 0.5f));   // 11-29：转到面前那一段慢下来（多看一会儿），背后快点绕过去
+                    float rr = Mathf.Lerp(3.0f, 2.1f, Mathf.SmoothStep(0, 1, facing * 0.5f + 0.5f)), yy = Mathf.Lerp(2.95f, 2.45f, Mathf.SmoothStep(0, 1, facing * 0.5f + 0.5f)) + 0.12f * Mathf.Sin(t * 0.3f);
+                    target = new Vector3(hp.x + dirA.x * rr, yy, hp.z + dirA.z * rr); maxSp = 0.9f; accMax = 0.9f;
                 }
                 else
                 {

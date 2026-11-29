@@ -53,6 +53,9 @@ namespace AbyssAngler
         {
             if (game == null) { Debug.LogWarning("[鱼满堂] Play 中途脚本重载过（字段被清空），请退出 Play 再进"); enabled = false; return; }   // 编辑器里改脚本后马上进 Play 会遇到：别每帧刷空引用把日志撑爆
             float dt = Mathf.Min(0.05f, Time.deltaTime);
+#if UNITY_EDITOR
+            double perfT0 = Time.realtimeSinceStartupAsDouble; long perfA0 = System.GC.GetAllocatedBytesForCurrentThread();
+#endif
             // 分析标记（11-28 查每帧 GC 用；Profiler.BeginSample 在发布包里会被编译掉）
             Begin("AA.Input"); frame = Headset ? pico.Read() : desk.Read(dt); End();
             if (bot != null) { var bf = bot.Frame(); bf.hasHead = true; bf.headPos = frame.headPos; frame = bf; }
@@ -63,7 +66,13 @@ namespace AbyssAngler
             Begin("AA.UI"); ui.Tick(dt); End(); Begin("AA.Cover"); cover.Tick(dt); End(); Begin("AA.Sky"); sky.Tick(dt); End(); Begin("AA.Fx"); fx.Tick(dt); sfx.Tick(dt); End();
             Begin("AA.Hands"); hands.Tick(); End(); Begin("AA.Tutorial"); tutorial.Tick(dt); End(); Begin("AA.Ambient"); ambient.Tick(dt); End();
             Begin("AA.Misc"); dawn.Tick(dt); teru.Tick(dt); catMenu.Tick(dt); clock.Tick(dt); gazeCue.Tick(dt); End(); Begin("AA.Legend"); legend.Tick(dt); festival.Tick(dt); End();
+#if UNITY_EDITOR
+            lastScriptMs = (float)((Time.realtimeSinceStartupAsDouble - perfT0) * 1000.0); lastAllocKB = (System.GC.GetAllocatedBytesForCurrentThread() - perfA0) / 1024f;   // 只算游戏自己这一帧的脚本（编辑器开销不算），给 DebugKeys 的性能探针用
+#endif
         }
+#if UNITY_EDITOR
+        [System.NonSerialized] public float lastScriptMs, lastAllocKB;
+#endif
 
         static void Begin(string n) => UnityEngine.Profiling.Profiler.BeginSample(n);
         static void End() => UnityEngine.Profiling.Profiler.EndSample();

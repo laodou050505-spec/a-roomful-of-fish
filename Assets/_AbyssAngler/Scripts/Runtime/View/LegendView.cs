@@ -164,9 +164,12 @@ namespace AbyssAngler
             if (sv)
             {
                 // 11-28 逐帧自查：月鲸还在往下落时名牌横杆从鲸背上穿出来 → 名牌底边（纸垂下 0.26 m）始终在鱼身实际最高点上方 6 cm 以上，平滑跟着
-                var showAt = G.LegendShowAt(moodId); float wantY = showAt.y + (moodId == "moonwhale" ? 0.95f : 0.78f);
+                var showAt = G.LegendShowAt(moodId);
+                // 11-29：名牌按离眼睛的距离放大（展示位外移以后字太小）—— 2 m 以内原大，越远越大，最多 1.7 倍
+                float plateK = Mathf.Clamp(Vector3.Distance(cam.position, showAt) / 2f, 1f, 1.7f); scroll.localScale = Vector3.one * plateK;
+                float wantY = showAt.y + (moodId == "moonwhale" ? 0.95f : 0.78f);
                 if (topUid != moodUid) { topUid = moodUid; topRends = app.show.TryActor(moodUid, out var fa) ? fa.root.GetComponentsInChildren<Renderer>(true) : null; }
-                if (topRends != null) { float top = -99; foreach (var r in topRends) if (r && r.enabled && r.gameObject.activeInHierarchy) top = Mathf.Max(top, r.bounds.max.y); if (top > -50) wantY = Mathf.Max(wantY, top + 0.32f); }
+                if (topRends != null) { float top = -99; foreach (var r in topRends) if (r && r.enabled && r.gameObject.activeInHierarchy) top = Mathf.Max(top, r.bounds.max.y); if (top > -50) wantY = Mathf.Max(wantY, top + 0.3f * plateK + 0.06f); }
                 scrollY = scrollY < -50 ? wantY : Mathf.Lerp(scrollY, wantY, 1 - Mathf.Exp(-dt * 5f));
                 var basePos = new Vector3(showAt.x, scrollY, showAt.z);
                 scroll.position = basePos + Vector3.up * (1 - AA.Ease(Mathf.Min(1, scrollK * 1.6f))) * 0.4f;

@@ -84,8 +84,16 @@ namespace AbyssAngler
         void BuildShells()
         {
             ClearShells(); if (!outlineSh) return;
+            // 11-29：只描外轮廓 —— 每块部件都套壳时，前面的小部件（猫胸前的铜钱、铃铛）的壳会叠到后面的身体上，脸上蒙一层金色。
+            //   改成：最大的那块（主体）一定描；其余部件的包围盒有七成以上落在主体包围盒里就不描，明显伸出去的（钓竿梢、长鳍）才描
+            Bounds main = default; float mainV = -1;
+            bool Lod0(Renderer r) { for (var q = r.transform; q; q = q.parent) if (q.name.StartsWith("LOD") && q.name != "LOD0") return false; return true; }   // 只看 LOD0（LOD1/2 和它一样大，会被当成“落在主体里”把主体自己跳过）
+            foreach (var r in lit) { if (!r || !Lod0(r) || r is ParticleSystemRenderer || r is LineRenderer || r.GetComponent<TMPro.TMP_Text>()) continue; var b0 = r.bounds; float v0 = b0.size.x * b0.size.y * b0.size.z; if (v0 > mainV) { mainV = v0; main = b0; } }
+            float Inside(Bounds b) { var mn = Vector3.Max(b.min, main.min); var mx = Vector3.Min(b.max, main.max); var d = mx - mn; if (d.x <= 0 || d.y <= 0 || d.z <= 0) return 0; float v = b.size.x * b.size.y * b.size.z; return v > 1e-9f ? d.x * d.y * d.z / v : 1; }
             foreach (var r in lit)
             {
+                if (!r || !Lod0(r)) continue;
+                if (mainV > 0 && r.bounds != main && Inside(r.bounds) > 0.7f) continue;
                 if (!r || !(r is MeshRenderer mr) || r.GetComponent<TMPro.TMP_Text>()) continue;
                 var mf = r.GetComponent<MeshFilter>(); if (!mf || !mf.sharedMesh) continue;
                 bool skip = false; for (var q = r.transform; q; q = q.parent) if (q.name.StartsWith("LOD") && q.name != "LOD0") { skip = true; break; }
@@ -94,7 +102,7 @@ namespace AbyssAngler
                 go.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh; var or = go.AddComponent<MeshRenderer>(); or.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; or.receiveShadows = false;
                 var m = new Material(outlineSh); m.SetColor("_Color", new Color(1f, 0.86f, 0.56f, 1f)); var lb = mf.sharedMesh.bounds; var e = lb.extents; float mx = Mathf.Max(e.x, Mathf.Max(e.y, e.z)), mn = Mathf.Min(e.x, Mathf.Min(e.y, e.z));   // 描边暖金（和奶白的猫、浅色木头拉开）
                 bool flat = mn < mx * 0.04f; bool fish = sm.shader.name == "AA/Fish";
-                m.SetFloat("_Mode", flat ? 1 : 0); m.SetFloat("_Cull", flat ? 0 : 1); m.SetVector("_Pivot", lb.center);
+                m.SetFloat("_Mode", flat ? 1 : 0); m.SetVector("_Pivot", lb.center);
                 if (flat && sm.HasProperty("_BaseMap") && sm.HasProperty("_Cutoff")) { m.SetTexture("_BaseMap", sm.GetTexture("_BaseMap")); m.SetTextureScale("_BaseMap", sm.GetTextureScale("_BaseMap")); m.SetTextureOffset("_BaseMap", sm.GetTextureOffset("_BaseMap")); m.SetFloat("_Cutoff", Mathf.Max(0.01f, sm.GetFloat("_Cutoff"))); }
                 if (fish) { m.SetFloat("_Swim", 1); }
                 or.sharedMaterial = m; shells.Add((r, or, m, fish, lb));
@@ -110,7 +118,7 @@ namespace AbyssAngler
             {
                 if (!s.r || !s.src) continue;
                 s.r.enabled = s.src.enabled && s.src.gameObject.activeInHierarchy;
-                float dist = Vector3.Distance(cp, s.src.bounds.center), w = Mathf.Clamp(dist * (0.0035f + 0.0025f * readyK), 0.0015f, 0.012f);   // 约 0.2°（捏得到时 0.35°）
+                float dist = Vector3.Distance(cp, s.src.bounds.center), w = Mathf.Clamp(dist * (0.0028f + 0.002f * readyK), 0.0012f, 0.01f);   // 内圈约 0.16°（捏得到时 0.27°），外圈深边再宽 2.4 倍
                 s.m.SetFloat(IdA, Mathf.Clamp01(k)); s.m.SetFloat(IdW, w);
                 if (s.fish) { var fm = s.src.sharedMaterial; foreach (var n in SwimProps) if (fm.HasProperty(n)) s.m.SetFloat(n, fm.GetFloat(n)); if (fm.HasProperty("_FinHinge")) s.m.SetVector("_FinHinge", fm.GetVector("_FinHinge")); }
                 else if (s.m.GetFloat("_Mode") > 0.5)
