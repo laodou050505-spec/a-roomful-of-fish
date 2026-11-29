@@ -19,7 +19,7 @@ namespace AbyssAngler
         readonly bool[] prevPinch = new bool[2]; readonly string[] prevState = { "free", "free" };
         readonly List<Renderer> lit = new(); readonly List<(Renderer src, MeshRenderer r, Material m, bool fish, Bounds lb)> shells = new(); Shader outlineSh;
         static readonly int IdA = Shader.PropertyToID("_Alpha"), IdW = Shader.PropertyToID("_W"), IdGrow = Shader.PropertyToID("_Grow");
-        readonly List<Renderer> cands = new(); float candsAt = -99;
+        readonly List<Renderer> cands = new(); float candsAt = -99, retryT;
 
         static Mesh Ring()
         {
@@ -50,23 +50,31 @@ namespace AbyssAngler
         void Resolve(PickTarget t, Vector3 at, List<Renderer> outList)
         {
             outList.Clear();
-            if ((t.kind == "fish" || t.kind == "basketFish") && app.show.TryActor(t.uid, out var fa)) { fa.root.GetComponentsInChildren(false, outList); return; }
-            if (Time.time - candsAt > 2f)
+            if ((t.kind == "fish" || t.kind == "basketFish") && app.show.TryActor(t.uid, out var fa)) { fa.root.GetComponentsInChildren(false, outList); outList.RemoveAll(r => r.name == "Outline"); return; }
+            Renderer best = null; float bestD = float.MaxValue, bestV = float.MaxValue;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+            if (Time.time - candsAt > 2f || attempt == 1)
             {
                 candsAt = Time.time; cands.Clear(); var tmp = new List<Renderer>();
                 foreach (var root in new[] { app.props ? app.props.transform : null, AA.Root("Stall")?.transform, app.teru ? app.teru.transform : null, app.clock ? app.clock.transform : null, app.catMenu ? app.catMenu.transform : null, app.cover ? app.cover.transform : null, app.ui ? app.ui.transform : null, app.festival ? app.festival.transform : null })
                 {
                     if (!root) continue; root.GetComponentsInChildren(false, tmp);
-                    foreach (var r in tmp) if (!(r is ParticleSystemRenderer) && !(r is LineRenderer) && !r.GetComponent<GlowBits>()) cands.Add(r);
+                    foreach (var r in tmp) if (!(r is ParticleSystemRenderer) && !(r is LineRenderer) && !r.GetComponent<GlowBits>() && r.name != "Outline") cands.Add(r);
                 }
             }
-            Renderer best = null; float bestV = float.MaxValue;
+            // 11-29：交互点和看得见的物件不一定重合（封面的牌子挂在纸带下，离拾取点约 5 cm）→ 取离交互点最近（6 cm 以内）的那个，一样近就取小的
+            //   （原来 Bounds.Expand(0.05) 实际每边只外扩 2.5 cm，封面牌子一个都找不到，没有描边）
+            best = null; bestD = float.MaxValue; bestV = float.MaxValue;
             foreach (var r in cands)
             {
                 if (!r || !r.enabled || !r.gameObject.activeInHierarchy) continue;
                 var b = r.bounds; if (b.size.magnitude > 1.2f) continue;   // 柜台、屋台架子这种大件不算
-                b.Expand(0.05f); if (!b.Contains(at)) continue;
-                float v = b.size.x * b.size.y * b.size.z; if (v < bestV) { bestV = v; best = r; }
+                float d = Vector3.Distance(b.ClosestPoint(at), at); if (d > 0.06f) continue;
+                float v = b.size.x * b.size.y * b.size.z; d = Mathf.Round(d * 100f);   // 按厘米比远近
+                if (d < bestD || (d == bestD && v < bestV)) { bestD = d; bestV = v; best = r; }
+            }
+            if (best || Time.time - candsAt < 0.25f) break;   // 没找到：可能是候选表缓存时物件还没出现（封面牌子刚垂下来）→ 立刻重建一次再找
             }
             if (!best) return;
             var g = best.transform;
@@ -77,23 +85,19 @@ namespace AbyssAngler
                 if (bb.size.magnitude > 0.7f) break; g = p;
             }
             g.GetComponentsInChildren(false, outList);
-            outList.RemoveAll(r => r is ParticleSystemRenderer || r is LineRenderer);
+            outList.RemoveAll(r => r is ParticleSystemRenderer || r is LineRenderer || r.name == "Outline");
         }
 
         // ── 描边外壳：给 lit 里的每个网格套一层（只套 LOD0 / 不是文字 / 不是发光件），跟着它动（挂成子物体） ──
         void BuildShells()
         {
             ClearShells(); if (!outlineSh) return;
-            // 11-29：只描外轮廓 —— 每块部件都套壳时，前面的小部件（猫胸前的铜钱、铃铛）的壳会叠到后面的身体上，脸上蒙一层金色。
-            //   改成：最大的那块（主体）一定描；其余部件的包围盒有七成以上落在主体包围盒里就不描，明显伸出去的（钓竿梢、长鳍）才描
-            Bounds main = default; float mainV = -1;
-            bool Lod0(Renderer r) { for (var q = r.transform; q; q = q.parent) if (q.name.StartsWith("LOD") && q.name != "LOD0") return false; return true; }   // 只看 LOD0（LOD1/2 和它一样大，会被当成“落在主体里”把主体自己跳过）
-            foreach (var r in lit) { if (!r || !Lod0(r) || r is ParticleSystemRenderer || r is LineRenderer || r.GetComponent<TMPro.TMP_Text>()) continue; var b0 = r.bounds; float v0 = b0.size.x * b0.size.y * b0.size.z; if (v0 > mainV) { mainV = v0; main = b0; } }
-            float Inside(Bounds b) { var mn = Vector3.Max(b.min, main.min); var mx = Vector3.Min(b.max, main.max); var d = mx - mn; if (d.x <= 0 || d.y <= 0 || d.z <= 0) return 0; float v = b.size.x * b.size.y * b.size.z; return v > 1e-9f ? d.x * d.y * d.z / v : 1; }
+            // 11-29 用户：只要外轮廓 —— 每块部件（只取 LOD0）都挂遮罩 + 描边，遮罩先画完，内部的线被遮掉，只剩整个物件最外面一圈
+            bool Lod0(Renderer r) { for (var q = r.transform; q; q = q.parent) if (q.name.StartsWith("LOD") && q.name != "LOD0") return false; return true; }
             foreach (var r in lit)
             {
                 if (!r || !Lod0(r)) continue;
-                if (mainV > 0 && r.bounds != main && Inside(r.bounds) > 0.7f) continue;
+                // 11-29：所有部件都挂（遮罩先把整个物件标完，内部的线全被遮掉，只剩最外圈）
                 if (!r || !(r is MeshRenderer mr) || r.GetComponent<TMPro.TMP_Text>()) continue;
                 var mf = r.GetComponent<MeshFilter>(); if (!mf || !mf.sharedMesh) continue;
                 bool skip = false; for (var q = r.transform; q; q = q.parent) if (q.name.StartsWith("LOD") && q.name != "LOD0") { skip = true; break; }
@@ -105,10 +109,15 @@ namespace AbyssAngler
                 m.SetFloat("_Mode", flat ? 1 : 0); m.SetVector("_Pivot", lb.center);
                 if (flat && sm.HasProperty("_BaseMap") && sm.HasProperty("_Cutoff")) { m.SetTexture("_BaseMap", sm.GetTexture("_BaseMap")); m.SetTextureScale("_BaseMap", sm.GetTextureScale("_BaseMap")); m.SetTextureOffset("_BaseMap", sm.GetTextureOffset("_BaseMap")); m.SetFloat("_Cutoff", Mathf.Max(0.01f, sm.GetFloat("_Cutoff"))); }
                 if (fish) { m.SetFloat("_Swim", 1); }
-                or.sharedMaterial = m; shells.Add((r, or, m, fish, lb));
+                var mm = new Material(m); mm.SetShaderPassEnabled("UniversalForward", false); mm.SetShaderPassEnabled("UniversalForwardOnly", false); mm.renderQueue = 2989;   // 遮罩：只标位置，先画
+                m.SetShaderPassEnabled("SRPDefaultUnlit", false); m.renderQueue = 2990;   // 描边：等所有遮罩画完再画
+                or.sharedMaterials = new[] { mm, m }; masks.Add(mm); shells.Add((r, or, m, fish, lb));
             }
         }
-        void ClearShells() { foreach (var s in shells) { if (s.r) Destroy(s.r.gameObject); if (s.m) Destroy(s.m); } shells.Clear(); }
+        readonly List<Material> masks = new();
+        void ClearShells() { foreach (var s in shells) { if (s.r) Destroy(s.r.gameObject); if (s.m) Destroy(s.m); } foreach (var m in masks) if (m) Destroy(m); shells.Clear(); masks.Clear(); }
+        /// <summary>调试：现在描着谁（几块部件 / 几层壳）</summary>
+        public string Debug => (shown != null ? shown.kind : "-") + " lit " + lit.Count + " shells " + shells.Count + " k " + cueK.ToString("F2") + (lit.Count > 0 && lit[0] ? " first " + lit[0].name + "<" + lit[0].transform.parent?.name : "");
         void SetLit(float k)
         {
             if (k <= 0.001f) { ClearShells(); return; }
@@ -120,7 +129,8 @@ namespace AbyssAngler
                 s.r.enabled = s.src.enabled && s.src.gameObject.activeInHierarchy;
                 float dist = Vector3.Distance(cp, s.src.bounds.center), w = Mathf.Clamp(dist * (0.0028f + 0.002f * readyK), 0.0012f, 0.01f);   // 内圈约 0.16°（捏得到时 0.27°），外圈深边再宽 2.4 倍
                 s.m.SetFloat(IdA, Mathf.Clamp01(k)); s.m.SetFloat(IdW, w);
-                if (s.fish) { var fm = s.src.sharedMaterial; foreach (var n in SwimProps) if (fm.HasProperty(n)) s.m.SetFloat(n, fm.GetFloat(n)); if (fm.HasProperty("_FinHinge")) s.m.SetVector("_FinHinge", fm.GetVector("_FinHinge")); }
+                var mk = s.r.sharedMaterials.Length > 1 ? s.r.sharedMaterials[0] : null;
+                if (s.fish) { var fm = s.src.sharedMaterial; foreach (var n in SwimProps) if (fm.HasProperty(n)) { s.m.SetFloat(n, fm.GetFloat(n)); if (mk) mk.SetFloat(n, fm.GetFloat(n)); } if (fm.HasProperty("_FinHinge")) { s.m.SetVector("_FinHinge", fm.GetVector("_FinHinge")); if (mk) mk.SetVector("_FinHinge", fm.GetVector("_FinHinge")); } }
                 else if (s.m.GetFloat("_Mode") > 0.5)
                 {
                     var ls = s.src.transform.lossyScale; var e = s.lb.extents;
@@ -150,6 +160,7 @@ namespace AbyssAngler
                 shown = focus;
             }
             else if (focus == null && burstT < 0) shown = null;
+            else if (focus != null && lit.Count == 0 && burstT < 0 && Time.time - retryT > 0.3f) { retryT = Time.time; Resolve(focus, at.Value, lit); }   // 还没找到物件（刚出现 / 还在落下）：每 0.3 秒再找一次
             cueK = Mathf.MoveTowards(cueK, focus != null ? 1 : 0, dt * (focus != null ? 6 : 4));
             readyK = Mathf.MoveTowards(readyK, ready ? 1 : 0, dt * 6);
 

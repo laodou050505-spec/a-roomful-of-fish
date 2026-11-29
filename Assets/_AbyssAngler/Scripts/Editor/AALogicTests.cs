@@ -553,9 +553,10 @@ namespace AbyssAngler.EditorTools
                 foreach (var fi in list)
                 {
                     var s = fi.swim;
-                    Assert.Ok(Vector3.Distance(s.pos, g.head) >= g.HeadClear(s) - 1e-5f, $"{fi.id} 贴脸");
+                    Assert.Ok(g.BodyDist(s.pos) >= g.HeadClear(s) - 1e-3f || g.IsOverHead(s), $"{fi.id} 贴着玩家 {g.BodyDist(s.pos):F2}");   // 11-29：离玩家身体（地面到头顶的竖柱子）够远；传说可以在头顶上空
                     Assert.Ok(s.pos.x >= S.minX - 1e-5f && s.pos.x <= S.maxX + 1e-5f &&
                               s.pos.z >= S.minZ - 1e-5f && s.pos.z <= S.maxZ + 1e-5f, $"{fi.id} 出边界");
+                    Assert.Ok(s.pos.y - s.size * 0.2f >= g.L.swim.minY - 0.05f, $"{fi.id} 太靠近地面 {s.pos.y:F2}");   // 11-29：所有鱼不靠近地面
                     if (i > 600)
                     {
                         var ob = g.InsideObstacle(s.pos, 0f);

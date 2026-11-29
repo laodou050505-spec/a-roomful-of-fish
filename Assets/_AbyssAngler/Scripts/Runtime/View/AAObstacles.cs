@@ -20,10 +20,12 @@ namespace AbyssAngler
             foreach (var root in roots)
             {
                 if (!root) continue;
+                bool stall = root.name == "Stall" || root == app.props?.transform;
                 foreach (var r in root.GetComponentsInChildren<Renderer>())
                 {
                     if (!r.enabled || !r.gameObject.activeInHierarchy || r is ParticleSystemRenderer) continue;
-                    var b = r.bounds; if (b.max.y < 0.45f || b.size.sqrMagnitude < 1e-4f || b.size.magnitude > 6f) continue;   // 地上的矮东西鱼游不到；大于 6 m 的是房间替身之类
+                    var b = r.bounds; if (b.max.y < 0.45f || b.size.sqrMagnitude < 1e-4f || b.size.magnitude > 6f) continue;
+                    if (stall && b.min.y < Layout.StallSolidFrom - 0.05f) continue;   // 屋台下半截（柜台、货架、柜台上的道具）鱼可以穿过   // 地上的矮东西鱼游不到；大于 6 m 的是房间替身之类
                     boxes.Add(b);
                 }
             }
@@ -31,7 +33,7 @@ namespace AbyssAngler
             //   只用零件各自的小盒子时，立柱左右两边的推力互相抵消、鱼就楔在缝里；整块屋台是实心的，没有缝可钻
             if (app.game != null) foreach (var o in app.game.L.obstacles)
             {
-                var b = new Bounds(); b.SetMinMax(new Vector3(o.minX, o.minY, o.minZ), new Vector3(o.maxX, o.maxY, o.maxZ));
+                var b = new Bounds(); b.SetMinMax(new Vector3(o.minX, o.name == "stall" ? Mathf.Max(o.minY, Layout.StallSolidFrom) : o.minY, o.minZ), new Vector3(o.maxX, o.maxY, o.maxZ));   // 屋台只算暖帘 / 屋檐（柜台、货架鱼可以穿过）
                 if (b.max.y >= 0.45f) boxes.Add(b);
             }
             return boxes;

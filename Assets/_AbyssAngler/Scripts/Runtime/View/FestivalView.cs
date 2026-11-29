@@ -75,7 +75,7 @@ namespace AbyssAngler
         Vector3 Leader(float tt)
         {
             var hp = Head; float ang = tt * 0.42f, rad = 1.7f + 0.25f * Mathf.Sin(tt * 0.4f);
-            float y = 1.5f + 0.65f * Mathf.SmoothStep(0, 1, (tt - 3f) / 22f) + 0.12f * Mathf.Sin(tt * 0.7f);
+            float y = 1.75f + 0.5f * Mathf.SmoothStep(0, 1, (tt - 3f) / 22f) + 0.12f * Mathf.Sin(tt * 0.7f);   // 11-29：整群再高一点（不靠近地面）
             return new Vector3(hp.x + Mathf.Cos(ang) * rad, y, hp.z + Mathf.Sin(ang) * rad);
         }
 
@@ -96,6 +96,7 @@ namespace AbyssAngler
             foreach (var f in Defs.FISH.Where(f => !f.legend && !have.Contains(f.id)).OrderBy(_ => Random.value)) toSpawn.Enqueue(f.id);
             foreach (var id in new[] { "thundereel", "lantern", "moonwhale" }) if (!have.Contains(id)) toSpawn.Enqueue(id);
         }
+        static bool Legend(Swimmer s) => s.fi != null ? Defs.FISH_BY_ID[s.fi.id].legend : s.actor != null && Defs.FISH_BY_ID.TryGetValue(s.actor.id, out var fd) && fd.legend;
         float Size(Swimmer s) => s.size > 0 ? s.size : s.fi != null ? FishLook.RoomSize(Defs.FISH_BY_ID[s.fi.id], s.fi.len) : 0.3f;
         /// <summary>鱼身的避让半径（按身长，鱼身和前进方向一致，取半长的九成）</summary>
         float Radius(Swimmer s)
@@ -185,6 +186,12 @@ namespace AbyssAngler
                     var drift = new Vector3(Mathf.PerlinNoise(w, s.ph) - 0.5f, (Mathf.PerlinNoise(s.ph, w) - 0.5f) * 0.6f, Mathf.PerlinNoise(w + 7.3f, s.ph + 2.1f) - 0.5f) * 0.5f;
                     var lp = Leader(t + s.lag); var lp2 = Leader(t + s.lag + 0.1f); var fwd = (lp2 - lp).normalized; var side = Vector3.Cross(Vector3.up, fwd);
                     var off = s.offset + drift; target = lp + side * off.x + Vector3.up * off.y + fwd * off.z;
+                    if (Legend(s))
+                    {
+                        // 11-29 用户：传说太大，离远一点、在头顶以上那一层绕 —— 目标抬到头顶上方 0.5 m 以上，水平离玩家至少 1.8 m
+                        target.y = Mathf.Max(target.y, hp.y + 0.55f + Size(s) * 0.15f);
+                        var hz = new Vector3(target.x - hp.x, 0, target.z - hp.z); float hd = hz.magnitude; if (hd < 1.8f) target += (hd > 1e-3f ? hz / hd : fwd) * (1.8f - hd);
+                    }
                 }
                 bool homeward = st == St.Outro && s.fromRoom, diving = st == St.Outro && !s.fromRoom; s.diving = diving;   // 新跃出来的（月鲸也是）都潜回池子
                 if (homeward) { target = s.home; float dh0 = (s.home - s.pos).magnitude; maxSp = Mathf.Clamp(dh0 * 0.7f, 0.12f, 0.6f); if (dh0 < 0.15f) s.home2 = true; }   // 11-28：靠近原位时减速（转得过弯），到了就算回家
@@ -245,7 +252,9 @@ namespace AbyssAngler
                     }
                     if (na > 0) desired = Vector3.Lerp(desired, ali / na, 0.25f);
                     desired += sep;
-                    var toHead = s.pos - hp; float dh = toHead.magnitude, hc = 0.6f + Size(s) * 0.5f; if (dh < hc && dh > 1e-4f) desired += toHead / dh * (hc - dh) * 3f;   // 别贴脸（按身长：大鱼离头更远，身子不会从头顶擦过去）
+                    bool overHead = Legend(s) && s.pos.y - Size(s) * 0.15f > hp.y + 0.42f;   // 11-29：传说可以从头顶上空游过
+                    var bodyP = new Vector3(hp.x, Mathf.Clamp(s.pos.y, 0f, hp.y + 0.12f), hp.z);   // 11-29 用户：不许穿过玩家身体 / 贴着玩家 —— 身体是地面到头顶的竖柱子
+                    var toHead = s.pos - bodyP; float dh = toHead.magnitude, hc = 0.6f + Size(s) * 0.5f + (Legend(s) ? 0.5f : 0f); if (!overHead && dh < hc && dh > 1e-4f) desired += toHead / dh * (hc - dh) * 3f;   // 别贴脸（按身长：大鱼离头更远，身子不会从头顶擦过去）
                     // 道具（屋台、石灯笼……）：快碰到时往外 / 往上拐
                     float rr = Radius(s); var pu = AAObstacles.Push(app, s.pos + s.vel * 0.35f, rr); if (pu.sqrMagnitude > 0) desired += pu * 6f + Vector3.up * pu.magnitude * 2f;
                     // 11-28 用户：鱼转身不能一下子掉头 —— 速度方向每秒最多转一定角度（小鱼 75°、传说 40°、月鲸 22°），一直往前游着，掉头就是一道弧线
@@ -253,14 +262,14 @@ namespace AbyssAngler
                     s.vel = Turn(s, desired, dt, accMax * dt, homeward ? 0f : s.whale ? 0.25f : 0.3f);
                     s.pos += s.vel * dt;
                     s.pos += AAObstacles.Push(app, s.pos, rr);   // 兜底：不管怎么游，鱼身中心离道具始终至少一个半径（不穿模）
-                    { var th = s.pos - hp; float lh = th.magnitude, hmin = 0.45f + Size(s) * 0.4f; if (lh < hmin && lh > 1e-4f) s.pos = hp + th / lh * hmin; }   // 兜底：离头最近也有半个身长多
+                    { var bp = new Vector3(hp.x, Mathf.Clamp(s.pos.y, 0f, hp.y + 0.12f), hp.z); var th = s.pos - bp; float lh = th.magnitude, hmin = 0.5f + Size(s) * 0.45f; if (!overHead && lh < hmin && lh > 1e-4f) s.pos = bp + th / lh * hmin; }   // 兜底：离头最近也有半个身长多
                     // 兜底：鱼和鱼不重叠（同房间游鱼的规则）
                     for (int j = 0; j < school.Count; j++)
                     {
                         if (j == i) continue; var o = school[j]; if (o.gone || o.leaping) continue; var d = s.pos - o.pos; float dd = d.magnitude, minD = (Size(s) + Size(o)) * 0.3f + 0.06f;
                         if (dd < minD && dd > 1e-4f) s.pos += d / dd * (minD - dd) * 0.5f;
                     }
-                    if (!diving) s.pos.y = Mathf.Clamp(s.pos.y, 0.6f, s.whale ? 3.4f : 2.5f);
+                    if (!diving && !homeward) s.pos.y = Mathf.Clamp(s.pos.y, 1.05f + Size(s) * 0.2f, s.whale ? 3.4f : 2.5f);   // 11-29：不靠近地面（回原位时按房间游鱼的规则，原位本来就在 1.05 m 以上）
                 }
                 // 画：原来房间里的鱼写回它自己的游动状态（FishShowView 照常画）；新跃出的鱼自己画
                 if (s.fromRoom) { s.fi.swim.pos = s.pos; s.fi.swim.vel = s.vel; }

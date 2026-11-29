@@ -913,10 +913,16 @@ namespace AbyssAngler
                 speed = f.legend ? 0.22f : 0.16f + 0.12f * rng.Next(),
                 slow = 0f, grow = f.legend ? 0f : 1f
             };
-            s.pos = ClampSwim(s.pos, size);
+            s.pos = ClampSwim(s.pos, s);
             return s;
         }
 
+        /// <summary>按这条鱼夹进游动范围：传说可以游得更高（离天花板 10 cm，11-29 用户：传说在头顶上方绕着游）</summary>
+        public Vector3 ClampSwim(Vector3 p, SwimState s)
+        {
+            var c = ClampSwim(p, s.size); if (!s.legend) return c;
+            var S = L.swim; c.y = Mathf.Clamp(p.y, S.minY + s.size * 0.2f, S.maxY + 0.2f - s.size * 0.2f); return c;
+        }
         public Vector3 ClampSwim(Vector3 p, float size)
         {
             var S = L.swim; float m = size * 0.5f;
@@ -926,14 +932,28 @@ namespace AbyssAngler
                 Mathf.Clamp(p.z, S.minZ + m, S.maxZ - m));
         }
 
-        /// <summary>11-28 用户：大鱼、传说别都贴在脸前 —— 身长超过 0.6 m 的，每多 1 m 再离头远 0.6 m（月鲸约 2 m、雷鳗约 1.8 m）</summary>
+        /// <summary>
+        /// 玩家的身体 = 一根竖柱子（地面 → 头顶，11-29 用户：鱼不许穿过玩家身体、也不许贴着玩家游过去）。
+        /// 鱼到这根柱子的距离：比头顶低就是水平距离；比头顶高就是到头顶那一点的距离。
+        /// </summary>
+        float HeadTop => head.y + 0.12f;
+        Vector3 BodyPoint(Vector3 p) => new Vector3(head.x, Mathf.Clamp(p.y, 0f, HeadTop), head.z);
+        public float BodyDist(Vector3 p) => Vector3.Distance(p, BodyPoint(p));
+        /// <summary>传说在头顶上方：鱼身下沿比头顶再高 30 cm 以上（这一层传说可以从头顶上空绕过去）</summary>
+        public bool IsOverHead(SwimState s) => OverHead(s.pos, s);
+        bool OverHead(Vector3 p, SwimState s) => s.legend && p.y - s.size * 0.15f > HeadTop + 0.3f;
+        /// <summary>离玩家太近（头顶上方那一层的传说除外）</summary>
+        bool NearHead(Vector3 p, SwimState s, float need) => BodyDist(p) < need && !OverHead(p, s);
+        /// <summary>一段路线会不会从玩家身边擦过（沿线取 9 个点）</summary>
+        bool PathNearBody(Vector3 a, Vector3 b, SwimState s, float need) { for (int k = 0; k <= 8; k++) if (NearHead(Vector3.Lerp(a, b, k / 8f), s, need)) return true; return false; }
+
         public float HeadClear(SwimState s)
         {
-            float want = TUNING.headClear + s.size * 0.5f + Mathf.Max(0f, s.size - 0.6f) * 0.35f + (s.legend ? 0.45f : 0f);   // 传说再远 45 cm（11-28：灯笼巨鮟停在面前 1 m 处）
+            float want = TUNING.headClear + s.size * 0.5f + Mathf.Max(0f, s.size - 0.6f) * 0.35f + (s.legend ? 0.6f : 0f);   // 传说再远 60 cm（11-29 用户：这么大一条，现在太近了）
             // 不超过这条鱼的中心实际能到的范围：ClampSwim 按身长往里收之后，最远那个角离头的 75%（不然大鱼被“离头远点”和“别出房间”两头顶住，
             //   卡着不动 —— 11-28 自查：月鲸中心最远只能到 1.69 m，要求 1.74 m 就一个目标都选不出来）；但不低于原来的基础距离
             var S = L.swim; float m = s.size * 0.5f, far = 0;
-            foreach (var x in new[] { S.minX + m, S.maxX - m }) foreach (var y in new[] { S.minY + m * 0.4f, S.maxY - m * 0.4f }) foreach (var z in new[] { S.minZ + m, S.maxZ - m }) far = Mathf.Max(far, Vector3.Distance(new Vector3(x, y, z), head));
+            foreach (var x in new[] { S.minX + m, S.maxX - m }) foreach (var z in new[] { S.minZ + m, S.maxZ - m }) far = Mathf.Max(far, new Vector2(x - head.x, z - head.z).magnitude);   // 身体是竖柱子 → 按水平距离算能走多远
             return Mathf.Min(want, Mathf.Max(TUNING.headClear + s.size * 0.5f, far * 0.75f));
         }
         /// <summary>点 p 到线段 ab 的距离</summary>
@@ -942,8 +962,18 @@ namespace AbyssAngler
         public Vector3 LegendShowAt(string id)
         {
             var d = L.legendShow - head; d.y = 0; d = d.sqrMagnitude > 1e-4f ? d.normalized : Vector3.forward;
-            float back = id == "moonwhale" ? 0.9f : id == "thundereel" ? 0.5f : 0.3f;
+            float back = id == "moonwhale" ? 1.0f : id == "thundereel" ? 0.8f : 0.6f;   // 11-29：再往外放一些（用户：太近）
             return L.legendShow + d * back + Vector3.up * (id == "moonwhale" ? 0.25f : 0f);
+        }
+
+        bool Crowded(Vector3 c, SwimState s)
+        {
+            foreach (var u in room)
+            {
+                if (!fishes.TryGetValue(u, out var f) || f.swim == null || f.swim == s) continue; var o = f.swim; float need = (s.size + o.size) * 0.6f;
+                if (Vector3.Distance(c, o.pos) < need || (o.target.HasValue && Vector3.Distance(c, o.target.Value) < need)) return true;
+            }
+            return false;
         }
 
         bool BlocksLegend(Vector3 p, float sz)
@@ -960,16 +990,19 @@ namespace AbyssAngler
             Vector3 best = default; float bestScore = float.MinValue; bool any = false;
             for (int k = 0; k < 24; k++)
             {
-                float yLo = big ? Mathf.Max(S.minY + 0.3f, S.maxY - 0.5f) : S.minY + 0.3f;   // 大鱼往高处游（从头顶上方过，不在眼睛高度横穿）
-                var p = new Vector3(rng.Range(S.minX, S.maxX), rng.Range(yLo, S.maxY), rng.Range(S.minZ, S.maxZ));
-                var c = ClampSwim(p, s.size);
+                float yHi = s.legend ? S.maxY + 0.2f : S.maxY;
+                float yLo = s.legend ? Mathf.Max(S.minY + 0.3f, HeadTop + 0.2f) : big ? Mathf.Max(S.minY + 0.3f, S.maxY - 0.5f) : S.minY + 0.3f;   // 传说在头顶以上那一层游；大鱼偏高处
+                var p = new Vector3(rng.Range(S.minX, S.maxX), rng.Range(yLo, yHi), rng.Range(S.minZ, S.maxZ));
+                if (s.legend && k < 12) { float ang0 = rng.Range(0f, 6.28f), r0 = rng.Range(0.2f, 0.9f); p.x = head.x + Mathf.Cos(ang0) * r0; p.z = head.z + Mathf.Sin(ang0) * r0; p.y = yHi; }   // 一半的机会试试头顶正上空
+                var c = ClampSwim(p, s);
                 if (BlocksLegend(c, s.size)) continue;   // 11-29：传说展示时不选挡在它前面的目标
-                if (Vector3.Distance(c, head) < need + (big ? 0.15f : 0.3f)) continue;   // 按收进房间之后的位置算（原来先判断后收，收完可能又贴回脸前）
-                if (L.InsideObstacle(c, s.size * 0.5f + 0.1f, out _)) continue;
+                if (NearHead(c, s, need + (big ? 0.15f : 0.3f))) continue;   // 按收进房间之后的位置算（原来先判断后收，收完可能又贴回脸前）；传说可以选在头顶上方
+                if (L.InsideSwimObstacle(c, s.size * 0.5f + 0.1f, out _)) continue;
                 { var dd = c - s.pos; if (Mathf.Abs(dd.y) > 0.6f * new Vector2(dd.x, dd.z).magnitude + 0.1f) continue; }   // 11-28：目标不能在正上 / 正下方（游动坡度限 25°，正上方的目标永远游不到，鱼就原地卡住）
-                if (big && SegDist(s.pos, c, head) < need) continue;   // 11-28：大鱼的路线不从玩家面前穿过
+                if (PathNearBody(s.pos, c, s, need)) continue;   // 11-29：所有鱼的路线都不从玩家身边擦过（传说从头顶上空过可以）
+                if (big && k < 16 && Crowded(c, s)) continue;   // 11-29 自查：几条传说都爱“又高又远”的同一个角，挤在一起互相顶住不动 → 别选别的鱼占着 / 正要去的地方
                 if (!big) return c;
-                float score = Vector3.Distance(c, head) + rng.Range(0f, 0.8f);   // 大鱼偏爱离玩家远的地方（带点随机，不总去同一个角）
+                float score = (OverHead(c, s) ? 2.2f : BodyDist(c)) + rng.Range(0f, 0.8f);   // 大鱼偏爱离玩家远的地方；传说在头顶上空也算好位置（带点随机）
                 if (score > bestScore) { bestScore = score; best = c; any = true; }
             }
             if (any) return best;
@@ -977,9 +1010,9 @@ namespace AbyssAngler
             {
                 // 找不到：沿着离头的那一圈往旁边绕 50°（绕着玩家游，不穿过面前）
                 var d = s.pos - head; d.y = 0; float r = Mathf.Max(d.magnitude, need + 0.2f); float ang = Mathf.Atan2(d.z, d.x) + (rng.Next() < 0.5f ? 0.9f : -0.9f);
-                return ClampSwim(new Vector3(head.x + Mathf.Cos(ang) * r, Mathf.Clamp(s.pos.y, S.minY + 0.3f, S.maxY), head.z + Mathf.Sin(ang) * r), s.size);
+                return ClampSwim(new Vector3(head.x + Mathf.Cos(ang) * r, s.legend ? S.maxY + 0.1f : Mathf.Clamp(s.pos.y, S.minY + 0.3f, S.maxY), head.z + Mathf.Sin(ang) * r), s);
             }
-            return ClampSwim(new Vector3(0f, S.maxY - 0.2f, S.minZ + 0.5f), s.size);
+            return ClampSwim(new Vector3(0f, S.maxY - 0.2f, S.minZ + 0.5f), s);
         }
 
         bool ShowLegend()
@@ -1043,9 +1076,9 @@ namespace AbyssAngler
                 }
 
                 // 头保持距离
-                Vector3 dh = s.pos - head; float lh = dh.magnitude;
+                Vector3 dh = s.pos - BodyPoint(s.pos); float lh = dh.magnitude;   // 11-29：离身体（竖柱子）的距离
                 float needH = HeadClear(s);
-                if (lh < needH + 0.25f) steer += VNorm(dh) * ((needH + 0.25f - lh) * 4f);
+                if (lh < needH + 0.25f && !OverHead(s.pos, s)) steer += VNorm(dh) * ((needH + 0.25f - lh) * 4f);   // 头顶上方的传说不推
 
                 // 传说避让
                 var lg = LegendCapsule();
@@ -1083,8 +1116,11 @@ namespace AbyssAngler
                     }
                 }
 
+                // 11-29：离地面远一点 —— 鱼身下沿离最低高度不到 20 cm 就往上抬
+                { float low = L.swim.minY + s.size * 0.2f; if (s.pos.y < low + 0.2f) steer += Vector3.up * ((low + 0.2f - s.pos.y) * 3f); }
+
                 // 虚拟物体推开
-                if (L.InsideObstacle(s.pos, s.size * 0.5f + 0.08f, out var ob))
+                if (L.InsideSwimObstacle(s.pos, s.size * 0.5f + 0.08f, out var ob))
                 {
                     Vector3 c = new Vector3((ob.minX + ob.maxX) / 2f, (ob.minY + ob.maxY) / 2f, (ob.minZ + ob.maxZ) / 2f);
                     Vector3 away = s.pos - c; away.y = Mathf.Max(away.y, 0.3f);
@@ -1107,7 +1143,7 @@ namespace AbyssAngler
                 float sp = s.vel.magnitude;
                 float maxSp = s.speed * 1.4f * (1f - 0.8f * s.slow) + 0.02f;
                 if (sp > maxSp) s.vel = s.vel * (maxSp / sp);
-                var free = s.pos + s.vel * dt; s.pos = ClampSwim(free, s.size);
+                var free = s.pos + s.vel * dt; s.pos = ClampSwim(free, s);
                 // 11-28 自查：碰到房间边界时，速度里朝墙的那一份去掉、大小不变（顺着墙滑）—— 不然“离头远点”的推力正好朝墙，鱼一直往墙里顶、原地不动
                 float sp0 = s.vel.magnitude; if (Mathf.Abs(free.x - s.pos.x) > 1e-5f) s.vel.x = 0f; if (Mathf.Abs(free.y - s.pos.y) > 1e-5f) s.vel.y = 0f; if (Mathf.Abs(free.z - s.pos.z) > 1e-5f) s.vel.z = 0f; if (s.vel.sqrMagnitude > 1e-8f) s.vel = s.vel.normalized * sp0;   // 去掉朝墙的那份、速度大小不变（顺着墙滑）
 
@@ -1119,10 +1155,10 @@ namespace AbyssAngler
                     float minD = (s.size + o.swim.size) * 0.3f + 0.08f;
                     if (lv < minD && lv > 1e-4f) { s.pos += dv * ((minD - lv) / lv * 0.5f); var nf = dv / lv; float vin3 = Vector3.Dot(s.vel, nf); if (vin3 < 0f) { float sp3 = s.vel.magnitude; s.vel -= nf * vin3; if (s.vel.sqrMagnitude > 1e-8f) s.vel = s.vel.normalized * sp3; } }   // 顶着别的鱼时顺着它滑开
                 }
-                s.pos = ClampSwim(s.pos, s.size);
+                s.pos = ClampSwim(s.pos, s);
 
                 // 硬约束：不钻进虚拟物体（屋台、石灯笼……）—— 碰进去就从最近的一面（不往下）推出去
-                if (L.InsideObstacle(s.pos, s.size * 0.3f, out var hob))
+                if (L.InsideSwimObstacle(s.pos, s.size * 0.3f, out var hob))
                 {
                     float pad = s.size * 0.3f + 0.01f;
                     float up = hob.maxY + pad - s.pos.y, xn = s.pos.x - (hob.minX - pad), xp = hob.maxX + pad - s.pos.x, zn = s.pos.z - (hob.minZ - pad), zp = hob.maxZ + pad - s.pos.z;
@@ -1130,12 +1166,12 @@ namespace AbyssAngler
                     Vector3 on = m == up ? Vector3.up : m == xn ? Vector3.left : m == xp ? Vector3.right : m == zn ? Vector3.back : Vector3.forward;
                     if (m == up) s.pos.y += up; else if (m == xn) s.pos.x -= xn; else if (m == xp) s.pos.x += xp; else if (m == zn) s.pos.z -= zn; else s.pos.z += zp;
                     float vin2 = Vector3.Dot(s.vel, on); if (vin2 < 0f) { float sp2 = s.vel.magnitude; s.vel -= on * vin2; if (s.vel.sqrMagnitude > 1e-8f) s.vel = s.vel.normalized * sp2; }   // 朝道具里的那份速度去掉、大小不变（顺着表面滑开，不会顶着不动）
-                    s.pos = ClampSwim(s.pos, s.size);
+                    s.pos = ClampSwim(s.pos, s);
                 }
 
                 // 头安全距离
-                Vector3 dh2 = s.pos - head; float lh2 = dh2.magnitude;
-                if (lh2 < needH) { s.pos = head + VNorm(dh2) * needH; var nh = VNorm(dh2); float vin = Vector3.Dot(s.vel, nh); if (vin < 0f) { float sp1 = s.vel.magnitude; s.vel -= nh * vin; if (s.vel.sqrMagnitude > 1e-8f) s.vel = s.vel.normalized * sp1; } }   // 顶在“离头距离”球面上：同样顺着球面滑
+                var bp2 = BodyPoint(s.pos); Vector3 dh2 = s.pos - bp2; float lh2 = dh2.magnitude;
+                if (lh2 < needH && !OverHead(s.pos, s)) { s.pos = ClampSwim(bp2 + (lh2 > 1e-4f ? dh2 / lh2 : Vector3.forward) * needH, s); if (s.legend && BodyDist(s.pos) < needH - 1e-3f) { s.pos.y = L.swim.maxY + 0.2f; s.pos = ClampSwim(s.pos, s); }   /* 推到房间边上还不够远（房间小）→ 传说抬到头顶上空那一层 */ var nh = VNorm(dh2); float vin = Vector3.Dot(s.vel, nh); if (vin < 0f) { float sp1 = s.vel.magnitude; s.vel -= nh * vin; if (s.vel.sqrMagnitude > 1e-8f) s.vel = s.vel.normalized * sp1; } }   // 顶在“离头距离”球面上：同样顺着球面滑
             }
         }
 
@@ -1272,7 +1308,7 @@ namespace AbyssAngler
         /// <summary>position 是否在某个障碍物内（返回该障碍物，否则 null）</summary>
         public Obstacle? InsideObstacle(Vector3 pos, float margin = 0f)
         {
-            if (L.InsideObstacle(pos, margin, out var ob)) return ob;
+            if (L.InsideSwimObstacle(pos, margin, out var ob)) return ob;
             return null;
         }
 

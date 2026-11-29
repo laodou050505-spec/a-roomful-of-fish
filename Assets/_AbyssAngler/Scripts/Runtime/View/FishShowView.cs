@@ -76,7 +76,7 @@ namespace AbyssAngler
                         landing.t += dt; float t = landing.t; var hp = app.cam.transform.position;
                         float z0 = L.holeC.z + L.holeR * 0.45f, wy = AALayout.PondC.y;
                         bool whale = f.id == "moonwhale", eel = f.id == "thundereel"; float tB = Game.LegendCircleT(f.id);
-                        float rad = whale ? 2.3f : eel ? 1.35f : 1.25f, hUp = whale ? 1.15f : eel ? 0.5f : 0.35f, sweep = Mathf.PI * 2 - (whale ? 0.62f : 0.42f);
+                        float rad = whale ? 2.6f : eel ? 1.95f : 1.8f, hUp = whale ? 1.2f : eel ? 0.8f : 0.7f,   /* 11-29 用户：这么大一条太近了 → 绕得更远、更高（都在头顶以上那一层） */ sweep = Mathf.PI * 2 - (whale ? 0.62f : 0.42f);
                         var top = new Vector3(target.x, size * 0.5f + 0.2f, z0);
                         var cc = new Vector3(hp.x, hp.y + hUp, hp.z); float a0 = Mathf.Atan2(top.z - cc.z, top.x - cc.x);
                         float Lift(float u) { if (landing.lift == null) return 0; float q = Mathf.Clamp01(u) * 72; int qi = Mathf.Min(71, (int)q); return Mathf.Lerp(landing.lift[qi], landing.lift[qi + 1], q - qi) * Mathf.SmoothStep(0, 1, u / 0.2f); }   // 出水时渐入（不跳）；末尾不收，交给最后 1.5 s 慢慢降下来

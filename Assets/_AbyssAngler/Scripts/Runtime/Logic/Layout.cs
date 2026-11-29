@@ -154,6 +154,19 @@ namespace AbyssAngler
             return new Vector3(basket.c.x + Mathf.Cos(a) * rr, basket.c.y + 0.04f, basket.c.z + Mathf.Sin(a) * rr);
         }
 
+        /// <summary>屋台给鱼让路的那部分从这个高度往上才算（暖帘 / 屋檐）；下面的柜台、货架鱼可以穿过（11-29 用户：猫掌柜的柜台不需要碰撞体，让鱼穿过去，不然常卡住）</summary>
+        public const float StallSolidFrom = 1.78f;
+        /// <summary>鱼游动时要避开的障碍：屋台只算暖帘 / 屋檐那一层，其它照旧</summary>
+        public bool InsideSwimObstacle(Vector3 p, float pad, out Obstacle hit)
+        {
+            foreach (var o in obstacles)
+            {
+                float minY = o.name == "stall" ? Mathf.Max(o.minY, StallSolidFrom) : o.minY;
+                if (p.x > o.minX - pad && p.x < o.maxX + pad && p.y > minY - pad && p.y < o.maxY + pad && p.z > o.minZ - pad && p.z < o.maxZ + pad) { hit = o; return true; }
+            }
+            hit = default; return false;
+        }
+
         public bool InsideObstacle(Vector3 p, float pad, out Obstacle hit)
         {
             foreach (var o in obstacles)
@@ -277,7 +290,7 @@ namespace AbyssAngler
             {
                 minX = bMinX + 0.3f, maxX = bMaxX - 0.3f,
                 minZ = swimMinZ + 0.3f, maxZ = swimMaxZ - 0.3f,
-                minY = 0.7f, maxY = bH - 0.3f
+                minY = 1.05f, maxY = bH - 0.3f   // 11-29 用户：游动的鱼不要靠近地面（所有鱼）—— 最低 1.05 m（鱼身下沿再往上收半个身厚）
             };
 
             // ── 地面占地 ──

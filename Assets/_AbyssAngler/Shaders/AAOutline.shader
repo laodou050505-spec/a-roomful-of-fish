@@ -1,5 +1,7 @@
 // 交互描边（11-28 用户：星星很丑；物体本身加个简单描边提示）—— 只画在“正被看着的那一个物件”上（GazeCueView 临时给它套一层外壳）。
-// 11-29 改成“模板描轮廓”，只出现在物件外轮廓的外面，不会盖到物件本身（原来的沿法线外撑壳在凹进去的地方会露到前面：猫脸上一片金色碎斑）：
+// 11-29 改成“模板描轮廓”，只出现在物件外轮廓的外面，不会盖到物件本身（原来的沿法线外撑壳在凹进去的地方会露到前面：猫脸上一片金色碎斑）。
+//   GazeCueView 给每块部件挂两份材质：遮罩材质（只开 Mask，队列 2989）和描边材质（只开 Outer / Inner，队列 2990）→ 所有部件先全部标完，再画描边，
+//   部件之间、部件内部的线都被遮掉，只剩整个物件最外面一圈：
 //   第 1 遍 Mask：用物件原网格（同样的摆尾变形）只写模板值 8，不出颜色 —— 标出“物件本身占的像素”；
 //   第 2 遍 Outer：外撑 2.4 倍宽画暖棕，模板 ≠ 8 才画（物件本身那一块被挡掉）；
 //   第 3 遍 Inner：外撑 1 倍宽画亮金，同样模板 ≠ 8。三遍按 Pass 顺序、同一个材质一次画完。
@@ -72,7 +74,7 @@ Shader "AA/Outline"
         {
             Name "Mask"
             Tags { "LightMode" = "SRPDefaultUnlit" }
-            Cull Off ZWrite Off ZTest LEqual ColorMask 0
+            Cull Off ZWrite Off ZTest Always ColorMask 0   // 11-29：不做深度测试 —— 远处显示的是简化模型（LOD1/2），和这里的完整网格深度对不上，测深度会漏标一块块（用户截图里物件身上的金色斑块）
             Stencil { Ref 8 ReadMask 8 WriteMask 8 Comp Always Pass Replace }
             HLSLPROGRAM
             #pragma vertex vertMask
